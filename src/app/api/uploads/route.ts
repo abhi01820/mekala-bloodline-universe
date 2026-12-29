@@ -72,7 +72,17 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ url: `/uploads/${filename}` }, { status: 201 });
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
     console.error("POST /api/uploads error:", error);
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+      return NextResponse.json(
+        {
+          error:
+            "Direct file upload requires cloud storage on Vercel. Please paste an image URL (https://...) instead.",
+        },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: "Failed to save uploaded image. You can also paste an image URL." },
       { status: 500 }

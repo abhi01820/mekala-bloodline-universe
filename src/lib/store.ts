@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import os from "os";
 import path from "path";
 import { mkdir, readFile, rename, writeFile } from "fs/promises";
 import bcrypt from "bcryptjs";
@@ -97,9 +98,77 @@ export interface FamilyTreeStore {
 }
 
 function getStoreFilePath(): string {
-  return process.env.DATA_STORE_PATH
-    ? path.resolve(process.env.DATA_STORE_PATH)
-    : path.join(process.cwd(), "data", "family-tree.json");
+  if (process.env.DATA_STORE_PATH) {
+    return path.resolve(process.env.DATA_STORE_PATH);
+  }
+  // On Vercel, process.cwd() is read-only; use /tmp as an ephemeral fallback when no Redis/KV store is configured.
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "mekala-family-tree.json");
+  }
+  return path.join(process.cwd(), "data", "family-tree.json");
+}
+
+function getRedisRestConfig(): { url: string; token: string } | null {
+  const url = (
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.KV_REST_API_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const token = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    ""
+  ).trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+const REDIS_STORE_KEY = "mekala:family-tree:v2";
+
+function isValidStoreShape(parsed: unknown): parsed is FamilyTreeStore {
+  if (!parsed || typeof parsed !== "object") return false;
+  const s = parsed as Partial<FamilyTreeStore>;
+  return (
+    Array.isArray(s.people) &&
+    Array.isArray(s.relationships) &&
+    Array.isArray(s.pendingChanges) &&
+    Array.isArray(s.auditLogs) &&
+    Array.isArray(s.adminUsers)
+  );
+}
+
+async function readStoreFromRedis(): Promise<FamilyTreeStore | null> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return null;
+  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(REDIS_STORE_KEY)}`, {
+    headers: { Authorization: `Bearer ${cfg.token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Redis GET failed (${res.status})`);
+  }
+  const data = (await res.json()) as { result?: string | null };
+  if (!data.result) return null;
+  const parsed = JSON.parse(data.result);
+  return isValidStoreShape(parsed) ? parsed : null;
+}
+
+async function writeStoreToRedis(store: FamilyTreeStore): Promise<void> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return;
+  const res = await fetch(`${cfg.url}/set/${encodeURIComponent(REDIS_STORE_KEY)}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "text/plain",
+    },
+    body: JSON.stringify(store),
+  });
+  if (!res.ok) {
+    throw new Error(`Redis SET failed (${res.status})`);
+  }
 }
 
 function nowIso(): string {
@@ -340,8 +409,14 @@ export function buildMekalaFamilySeed(): {
   });
   addParents(prabhakar, johnwesely, sunandhamma);
   addSpouse("rel-prabhakar-swarna", prabhakar, swarnaLatha);
-  addParents(addPerson("gen5-jayakar", "Jayakar (Bunny)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
-  addParents(addPerson("gen5-kamalakar", "Kamalakar (Chinna)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
+  const jayakar = addPerson("gen5-jayakar", "Jayakar (Bunny)", "UNKNOWN", { branchLabel: "Johnwesely Family" });
+  const kamalakar = addPerson("gen5-kamalakar", "Kamalakar (Chinna)", "UNKNOWN", { branchLabel: "Johnwesely Family" });
+  addParents(jayakar, prabhakar, swarnaLatha);
+  addParents(kamalakar, prabhakar, swarnaLatha);
+  const sarah = addPerson("gen5-sarah", "Sarah", "FEMALE", { branchLabel: "Johnwesely Family" });
+  const glory = addPerson("gen5-glory", "Glory", "FEMALE", { branchLabel: "Johnwesely Family" });
+  addSpouse("rel-jayakar-sarah", jayakar, sarah);
+  addSpouse("rel-kamalakar-glory", kamalakar, glory);
 
   const bhaskar = addPerson("gen4-bhaskar", "Bhaskar", "MALE", {
     rootOrder: 3,
@@ -626,6 +701,7 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
 // Serialized async mutex so concurrent requests never overwrite one another's changes
 const globalForLock = globalThis as unknown as {
   __mekalaStoreQueue?: Promise<unknown>;
+  __mekalaMemoryStore?: FamilyTreeStore;
 };
 
 function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
@@ -636,32 +712,56 @@ function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function writeStoreAtomic(filePath: string, store: FamilyTreeStore): Promise<void> {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
-  await writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
-  await rename(tempPath, filePath);
+  globalForLock.__mekalaMemoryStore = store;
+  if (getRedisRestConfig()) {
+    await writeStoreToRedis(store);
+    return;
+  }
+  try {
+    await mkdir(path.dirname(filePath), { recursive: true });
+    const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+    await writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
+    await rename(tempPath, filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM") {
+      console.warn(`Filesystem (${filePath}) is not writable (${code}); using in-memory store.`);
+      return;
+    }
+    throw err;
+  }
 }
 
 async function readOrInitStore(): Promise<FamilyTreeStore> {
+  if (getRedisRestConfig()) {
+    const existing = await readStoreFromRedis();
+    if (existing) {
+      globalForLock.__mekalaMemoryStore = existing;
+      return existing;
+    }
+    const initial = await createInitialStore();
+    await writeStoreToRedis(initial);
+    globalForLock.__mekalaMemoryStore = initial;
+    return initial;
+  }
+
   const filePath = getStoreFilePath();
   try {
     const raw = await readFile(filePath, "utf8");
-    const parsed = JSON.parse(raw) as FamilyTreeStore;
-    if (
-      parsed &&
-      Array.isArray(parsed.people) &&
-      Array.isArray(parsed.relationships) &&
-      Array.isArray(parsed.pendingChanges) &&
-      Array.isArray(parsed.auditLogs) &&
-      Array.isArray(parsed.adminUsers)
-    ) {
+    const parsed = JSON.parse(raw);
+    if (isValidStoreShape(parsed)) {
+      globalForLock.__mekalaMemoryStore = parsed;
       return parsed;
     }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code && code !== "ENOENT") {
-      console.error("Failed to read JSON store, recreating:", err);
+      console.error("Failed to read JSON store, falling back:", err);
     }
+  }
+
+  if (globalForLock.__mekalaMemoryStore) {
+    return globalForLock.__mekalaMemoryStore;
   }
 
   const initial = await createInitialStore();

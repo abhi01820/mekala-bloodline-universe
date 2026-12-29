@@ -290,7 +290,7 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     const init = await readStore();
     assert.ok(init.people.some((p) => p.id === "gen1-lachamaiah" && p.isRootAncestor));
     assert.ok(init.people.some((p) => p.id === "gen1-shivamma" && p.isRootAncestor));
-    assert.equal(init.people.length, 58);
+    assert.equal(init.people.length, 60);
     const treeCheck = buildTreeResponse(init.people, init.relationships);
     assert.equal(treeCheck.stats.maxGeneration, 5);
     assert.equal(treeCheck.rootFocus.x, 0);
@@ -411,7 +411,7 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     assert.equal(updatedPerson.occupation, "Farmer");
     assert.equal(afterApprove.auditLogs.length, 2);
 
-    // Chained BATCH_UPDATE: Add wife Glory to Kamalakar + add child linked to both via tempId
+    // Chained BATCH_UPDATE: Add spouse Test Spouse to Bond + add child linked to both via tempId
     const batchId = createId("req");
     await mutateStore((store) => {
       const now = new Date().toISOString();
@@ -423,24 +423,24 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
         submitterEmail: null,
         submitterRelation: null,
         submitterNote: null,
-        targetPersonId: "gen5-kamalakar",
+        targetPersonId: "gen5-bond",
         targetRelationshipId: null,
-        affectedBranch: "Lachamaiah + Shivamma → Ramappa → Johnwesely → Prabhakar → Kamalakar",
+        affectedBranch: "Lachamaiah + Shivamma → Ramappa → Johnwesely → Bhaskar → Abhilash (Bond)",
         baseSnapshot: null,
         proposedData: {
           operations: [
             {
               kind: "ADD_PERSON",
-              tempId: "draft-glory",
+              tempId: "draft-spouse",
               person: {
-                firstName: "Glory",
+                firstName: "Test Spouse",
                 lastName: "",
-                displayName: "Glory",
+                displayName: "Test Spouse",
                 gender: "FEMALE",
                 isLiving: true,
               },
               connection: {
-                relatedPersonId: "gen5-kamalakar",
+                relatedPersonId: "gen5-bond",
                 relationRole: "SPOUSE",
               },
             },
@@ -455,16 +455,16 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
                 isLiving: true,
               },
               connection: {
-                relatedPersonId: "gen5-kamalakar",
+                relatedPersonId: "gen5-bond",
                 relationRole: "CHILD",
-                secondaryParentId: "draft-glory",
+                secondaryParentId: "draft-spouse",
               },
             },
           ],
         },
         diffSummary: [
-          { field: "add-glory", label: "Add: Glory", before: "—", after: "Wife / Husband of Kamalakar" },
-          { field: "add-kid", label: "Add: Test Child", before: "—", after: "Child of Kamalakar & Glory" },
+          { field: "add-spouse", label: "Add: Test Spouse", before: "—", after: "Wife / Husband of Abhilash (Bond)" },
+          { field: "add-kid", label: "Add: Test Child", before: "—", after: "Child of Abhilash (Bond) & Test Spouse" },
         ],
         duplicateWarnings: null,
         approveTokenHash: null,
@@ -495,24 +495,24 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     assert.equal(batchRes.ok, true);
 
     const afterBatch = await readStore();
-    const glory = afterBatch.people.find((p) => p.displayName === "Glory");
+    const spouse = afterBatch.people.find((p) => p.displayName === "Test Spouse");
     const kid = afterBatch.people.find((p) => p.displayName === "Test Child");
-    assert.ok(glory, "Glory should be added on batch approval");
+    assert.ok(spouse, "Test Spouse should be added on batch approval");
     assert.ok(kid, "Test Child should be added on batch approval");
     assert.ok(
       afterBatch.relationships.some(
         (r) =>
           r.type === "SPOUSE" &&
-          ((r.fromPersonId === "gen5-kamalakar" && r.toPersonId === glory.id) ||
-            (r.fromPersonId === glory.id && r.toPersonId === "gen5-kamalakar"))
+          ((r.fromPersonId === "gen5-bond" && r.toPersonId === spouse.id) ||
+            (r.fromPersonId === spouse.id && r.toPersonId === "gen5-bond"))
       ),
-      "Kamalakar and Glory should be linked as spouse"
+      "Bond and Test Spouse should be linked as spouse"
     );
     assert.ok(
       afterBatch.relationships.some(
-        (r) => r.type === "PARENT_CHILD" && r.fromPersonId === glory.id && r.toPersonId === kid.id
+        (r) => r.type === "PARENT_CHILD" && r.fromPersonId === spouse.id && r.toPersonId === kid.id
       ),
-      "Glory should be linked as parent of Test Child"
+      "Test Spouse should be linked as parent of Test Child"
     );
   } finally {
     if (prevPath === undefined) {
