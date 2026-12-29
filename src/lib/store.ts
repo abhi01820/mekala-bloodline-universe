@@ -1,0 +1,726 @@
+import crypto from "crypto";
+import path from "path";
+import { mkdir, readFile, rename, writeFile } from "fs/promises";
+import bcrypt from "bcryptjs";
+import type {
+  AuditActionValue,
+  ChangeRequestTypeValue,
+  ChangeStatusValue,
+  DiffEntry,
+  DuplicateWarning,
+  EmailStatusValue,
+  GenderValue,
+  PersonDTO,
+  RelationshipDTO,
+  RelationshipTypeValue,
+} from "./types";
+import { canonicalPair, makeNormalizedKey } from "./utils";
+
+export interface AdminUserRecord {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  role: "ADMIN";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersonRecord extends PersonDTO {
+  normalizedKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RelationshipRecord extends RelationshipDTO {
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PendingChangeRecord {
+  id: string;
+  requestType: ChangeRequestTypeValue;
+  status: ChangeStatusValue;
+  submitterName: string;
+  submitterEmail: string | null;
+  submitterRelation: string | null;
+  submitterNote: string | null;
+  targetPersonId: string | null;
+  targetRelationshipId: string | null;
+  affectedBranch: string;
+  baseSnapshot: Record<string, unknown> | null;
+  proposedData: Record<string, unknown>;
+  diffSummary: DiffEntry[];
+  duplicateWarnings: DuplicateWarning[] | null;
+  approveTokenHash: string | null;
+  rejectTokenHash: string | null;
+  tokenExpiresAt: string | null;
+  tokenUsedAt: string | null;
+  emailStatus: EmailStatusValue;
+  emailError: string | null;
+  emailSentAt: string | null;
+  reviewedAt: string | null;
+  reviewedById: string | null;
+  reviewedByEmail: string | null;
+  reviewChannel: string | null;
+  reviewerNote: string | null;
+  appliedEntityId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  pendingChangeId: string | null;
+  action: AuditActionValue;
+  requestType: ChangeRequestTypeValue;
+  summary: string;
+  affectedBranch: string;
+  submitterName: string;
+  actorType: string;
+  actorEmail: string;
+  adminUserId: string | null;
+  beforeSnapshot: Record<string, unknown> | null;
+  afterSnapshot: Record<string, unknown> | null;
+  diffSummary: DiffEntry[] | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface FamilyTreeStore {
+  version: number;
+  adminUsers: AdminUserRecord[];
+  people: PersonRecord[];
+  relationships: RelationshipRecord[];
+  pendingChanges: PendingChangeRecord[];
+  auditLogs: AuditLogRecord[];
+}
+
+function getStoreFilePath(): string {
+  return process.env.DATA_STORE_PATH
+    ? path.resolve(process.env.DATA_STORE_PATH)
+    : path.join(process.cwd(), "data", "family-tree.json");
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export function createId(prefix = "id"): string {
+  return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+function makeSeedPerson(input: {
+  id: string;
+  firstName: string;
+  lastName?: string;
+  displayName: string;
+  alternateName?: string | null;
+  gender: GenderValue;
+  birthYear?: number | null;
+  deathYear?: number | null;
+  isLiving: boolean;
+  location?: string | null;
+  occupation?: string | null;
+  bio?: string | null;
+  isRootAncestor?: boolean;
+  rootOrder?: number | null;
+  generationOverride?: number | null;
+  branchLabel?: string | null;
+}): PersonRecord {
+  const ts = nowIso();
+  return {
+    id: input.id,
+    firstName: input.firstName,
+    lastName: input.lastName ?? "Mekala",
+    displayName: input.displayName,
+    alternateName: input.alternateName ?? null,
+    gender: input.gender,
+    birthYear: input.birthYear ?? null,
+    birthDate: null,
+    deathYear: input.deathYear ?? null,
+    deathDate: null,
+    isLiving: input.isLiving,
+    photoUrl: null,
+    location: input.location ?? null,
+    occupation: input.occupation ?? null,
+    bio: input.bio ?? null,
+    isRootAncestor: input.isRootAncestor ?? false,
+    rootOrder: input.rootOrder ?? null,
+    generationOverride: input.generationOverride ?? null,
+    branchLabel: input.branchLabel ?? null,
+    normalizedKey: makeNormalizedKey(input.displayName),
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+function makeSeedRelationship(
+  id: string,
+  type: RelationshipTypeValue,
+  fromId: string,
+  toId: string,
+  marriageYear: number | null = null,
+  notes: string | null = null
+): RelationshipRecord {
+  const ts = nowIso();
+  const [fromPersonId, toPersonId] =
+    type === "PARENT_CHILD" ? [fromId, toId] : canonicalPair(fromId, toId);
+  return {
+    id,
+    type,
+    fromPersonId,
+    toPersonId,
+    marriageYear,
+    notes,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+}
+
+export function buildMekalaFamilySeed(): {
+  people: PersonRecord[];
+  relationships: RelationshipRecord[];
+} {
+  const people: PersonRecord[] = [];
+  const relationships: RelationshipRecord[] = [];
+
+  const addPerson = (
+    id: string,
+    displayName: string,
+    gender: GenderValue,
+    options?: {
+      lastName?: string;
+      alternateName?: string | null;
+      isLiving?: boolean;
+      isRootAncestor?: boolean;
+      rootOrder?: number | null;
+      generationOverride?: number | null;
+      branchLabel?: string | null;
+    }
+  ) => {
+    const cleaned = displayName.trim();
+    const person = makeSeedPerson({
+      id,
+      firstName: cleaned,
+      lastName: options?.lastName ?? "",
+      displayName: cleaned,
+      alternateName: options?.alternateName ?? null,
+      gender,
+      isLiving: options?.isLiving ?? true,
+      isRootAncestor: options?.isRootAncestor ?? false,
+      rootOrder: options?.rootOrder ?? null,
+      generationOverride: options?.generationOverride ?? null,
+      branchLabel: options?.branchLabel ?? null,
+    });
+    people.push(person);
+    return id;
+  };
+
+  const addSpouse = (id: string, a: string, b: string, notes?: string | null) => {
+    relationships.push(makeSeedRelationship(id, "SPOUSE", a, b, null, notes ?? null));
+  };
+
+  const addParents = (childId: string, parentA: string, parentB?: string) => {
+    relationships.push(
+      makeSeedRelationship(`rel-pc-${parentA}-${childId}`, "PARENT_CHILD", parentA, childId)
+    );
+    if (parentB) {
+      relationships.push(
+        makeSeedRelationship(`rel-pc-${parentB}-${childId}`, "PARENT_CHILD", parentB, childId)
+      );
+    }
+  };
+
+  // =========================================================
+  // GENERATION 1 — ROOT ANCESTORS
+  // =========================================================
+  const lachamaiah = addPerson("gen1-lachamaiah", "Lachamaiah", "MALE", {
+    isLiving: false,
+    isRootAncestor: true,
+    rootOrder: 1,
+    generationOverride: 1,
+    branchLabel: "Root Ancestors",
+  });
+  const shivamma = addPerson("gen1-shivamma", "Shivamma", "FEMALE", {
+    isLiving: false,
+    isRootAncestor: true,
+    rootOrder: 2,
+    generationOverride: 1,
+    branchLabel: "Root Ancestors",
+  });
+  addSpouse("rel-root-union", lachamaiah, shivamma, "1st Generation Root Ancestors");
+
+  // =========================================================
+  // GENERATION 2 — CHILDREN OF LACHAMAIAH & SHIVAMMA
+  // =========================================================
+  const peddaLasmappa = addPerson("gen2-pedda-lasmappa", "Pedda Lasmappa", "MALE", {
+    isLiving: false,
+    rootOrder: 1,
+    branchLabel: "Pedda Lasmappa Branch",
+  });
+  const chinnaLasmappa = addPerson("gen2-chinna-lasmappa", "Chinna Lasmappa", "MALE", {
+    isLiving: false,
+    rootOrder: 2,
+    branchLabel: "Chinna Lasmappa Branch",
+  });
+  const balappa = addPerson("gen2-balappa", "Balappa", "MALE", {
+    isLiving: false,
+    rootOrder: 3,
+    branchLabel: "Balappa Branch",
+  });
+  const ramappa = addPerson("gen2-ramappa", "Ramappa (Ramayya)", "MALE", {
+    isLiving: false,
+    rootOrder: 4,
+    branchLabel: "Ramappa Branch",
+  });
+  const sathyammaG2 = addPerson("gen2-sathyamma", "Sathyamma", "FEMALE", {
+    isLiving: false,
+    rootOrder: 5,
+    branchLabel: "Ramappa Branch",
+  });
+
+  for (const child of [peddaLasmappa, chinnaLasmappa, balappa, ramappa]) {
+    addParents(child, lachamaiah, shivamma);
+  }
+  addSpouse("rel-ramappa-sathyamma", ramappa, sathyammaG2);
+
+  // =========================================================
+  // GENERATION 3 — CHILDREN OF RAMAPPA & SATHYAMMA (7)
+  // =========================================================
+  const joseph = addPerson("gen3-joseph", "Joseph", "UNKNOWN", {
+    rootOrder: 1,
+    branchLabel: "Joseph Branch",
+  });
+  const manohara = addPerson("gen3-manohara", "Manohara", "FEMALE", {
+    rootOrder: 2,
+    branchLabel: "Manohara Branch",
+  });
+  const johnwesely = addPerson("gen3-johnwesely", "Johnwesely", "MALE", {
+    rootOrder: 3,
+    branchLabel: "Johnwesely Family",
+  });
+  const premala = addPerson("gen3-premala", "Premala", "UNKNOWN", {
+    rootOrder: 4,
+    branchLabel: "Premala Branch",
+  });
+  const suvarna = addPerson("gen3-suvarna", "Suvarna", "FEMALE", {
+    rootOrder: 5,
+    branchLabel: "Suvarna Family",
+  });
+  const prakasham = addPerson("gen3-prakasham", "Prakasham", "MALE", {
+    rootOrder: 6,
+    branchLabel: "Prakasham Family",
+  });
+  const sulochana = addPerson("gen3-sulochana", "Sulochana", "FEMALE", {
+    rootOrder: 7,
+    branchLabel: "Sulochana Family",
+  });
+
+  for (const child of [joseph, manohara, johnwesely, premala, suvarna, prakasham, sulochana]) {
+    addParents(child, ramappa, sathyammaG2);
+  }
+
+  // =========================================================
+  // 1. JOHNWESELY FAMILY
+  // =========================================================
+  const sunandhamma = addPerson("gen3-sunandhamma", "Sunandhamma", "FEMALE", {
+    rootOrder: 10,
+    branchLabel: "Johnwesely Family",
+  });
+  addSpouse("rel-johnwesely-sunandhamma", johnwesely, sunandhamma);
+
+  const prabhakar = addPerson("gen4-prabhakar", "Prabhakar", "MALE", {
+    rootOrder: 1,
+    branchLabel: "Johnwesely Family",
+  });
+  const swarnaLatha = addPerson("gen4-swarna-latha", "Swarna Latha (Kamala)", "FEMALE", {
+    rootOrder: 2,
+    branchLabel: "Johnwesely Family",
+  });
+  addParents(prabhakar, johnwesely, sunandhamma);
+  addSpouse("rel-prabhakar-swarna", prabhakar, swarnaLatha);
+  addParents(addPerson("gen5-jayakar", "Jayakar (Bunny)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
+  addParents(addPerson("gen5-kamalakar", "Kamalakar (Chinna)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
+
+  const bhaskar = addPerson("gen4-bhaskar", "Bhaskar", "MALE", {
+    rootOrder: 3,
+    branchLabel: "Johnwesely Family",
+  });
+  const shakunthala = addPerson("gen4-shakunthala", "Shakunthala (Pushpa)", "FEMALE", {
+    rootOrder: 4,
+    branchLabel: "Johnwesely Family",
+  });
+  addParents(bhaskar, johnwesely, sunandhamma);
+  addSpouse("rel-bhaskar-shakunthala", bhaskar, shakunthala);
+  addParents(addPerson("gen5-bond", "Abhilash (Bond)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), bhaskar, shakunthala);
+  addParents(addPerson("gen5-johnson", "Dhanush (Johnson)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), bhaskar, shakunthala);
+
+  const sudhakar = addPerson("gen4-sudhakar", "Sudhakar (Ramanna)", "MALE", {
+    rootOrder: 5,
+    branchLabel: "Johnwesely Family",
+  });
+  const indra = addPerson("gen4-indra", "Indra", "FEMALE", {
+    rootOrder: 6,
+    branchLabel: "Johnwesely Family",
+  });
+  addParents(sudhakar, johnwesely, sunandhamma);
+  addSpouse("rel-sudhakar-indra", sudhakar, indra);
+
+  const sathyammaG4 = addPerson("gen4-sathyamma", "Sathyamma", "FEMALE", {
+    rootOrder: 7,
+    branchLabel: "Johnwesely Family",
+  });
+  const narsimlu = addPerson("gen4-narsimlu", "Narsimlu", "MALE", {
+    rootOrder: 8,
+    branchLabel: "Johnwesely Family",
+  });
+  addParents(sathyammaG4, johnwesely, sunandhamma);
+  addSpouse("rel-sathyamma-narsimlu", sathyammaG4, narsimlu);
+  addParents(addPerson("gen5-srujan-raj", "Srujan Raj", "UNKNOWN", { branchLabel: "Johnwesely Family" }), sathyammaG4, narsimlu);
+  addParents(addPerson("gen5-pruthvi-raj", "Pruthvi Raj", "UNKNOWN", { branchLabel: "Johnwesely Family" }), sathyammaG4, narsimlu);
+
+  // =========================================================
+  // 2. PRAKASHAM FAMILY
+  // =========================================================
+  const premilamma = addPerson("gen3-premilamma", "Premilamma", "FEMALE", {
+    rootOrder: 11,
+    branchLabel: "Prakasham Family",
+  });
+  addSpouse("rel-prakasham-premilamma", prakasham, premilamma);
+
+  const anilKumar = addPerson("gen4-anil-kumar", "Anil Kumar", "MALE", {
+    rootOrder: 1,
+    branchLabel: "Prakasham Family",
+  });
+  const indira = addPerson("gen4-indira", "Indira", "FEMALE", {
+    rootOrder: 2,
+    branchLabel: "Prakasham Family",
+  });
+  addParents(anilKumar, prakasham, premilamma);
+  addSpouse("rel-anil-indira", anilKumar, indira);
+  addParents(addPerson("gen5-moon", "Moon", "UNKNOWN", { branchLabel: "Prakasham Family" }), anilKumar, indira);
+  addParents(addPerson("gen5-garden", "Garden", "UNKNOWN", { branchLabel: "Prakasham Family" }), anilKumar, indira);
+
+  const sunderRaj = addPerson("gen4-sunder-raj", "Sunder Raj (Anandam)", "MALE", {
+    rootOrder: 3,
+    branchLabel: "Prakasham Family",
+  });
+  const prabhavathi = addPerson("gen4-prabhavathi", "Prabhavathi", "FEMALE", {
+    rootOrder: 4,
+    branchLabel: "Prakasham Family",
+  });
+  addParents(sunderRaj, prakasham, premilamma);
+  addSpouse("rel-sunder-prabhavathi", sunderRaj, prabhavathi);
+  addParents(addPerson("gen5-lucky", "Lucky", "UNKNOWN", { branchLabel: "Prakasham Family" }), sunderRaj, prabhavathi);
+
+  const prashant = addPerson("gen4-prashant", "Prashant", "MALE", {
+    rootOrder: 5,
+    branchLabel: "Prakasham Family",
+  });
+  const sravanthi = addPerson("gen4-sravanthi", "Sravanthi", "FEMALE", {
+    rootOrder: 6,
+    branchLabel: "Prakasham Family",
+  });
+  addParents(prashant, prakasham, premilamma);
+  addSpouse("rel-prashant-sravanthi", prashant, sravanthi);
+
+  const ajayKumar = addPerson("gen4-ajay-kumar", "Ajay Kumar", "MALE", {
+    rootOrder: 7,
+    branchLabel: "Prakasham Family",
+  });
+  const vasantha = addPerson("gen4-vasantha", "Vasantha", "FEMALE", {
+    rootOrder: 8,
+    branchLabel: "Prakasham Family",
+  });
+  addParents(ajayKumar, prakasham, premilamma);
+  addSpouse("rel-ajay-vasantha", ajayKumar, vasantha);
+  addParents(addPerson("gen5-anirudh", "Anirudh (Joy)", "UNKNOWN", { branchLabel: "Prakasham Family" }), ajayKumar, vasantha);
+  addParents(addPerson("gen5-anurima", "Anurima (Anu)", "UNKNOWN", { branchLabel: "Prakasham Family" }), ajayKumar, vasantha);
+
+  // =========================================================
+  // 3. SULOCHANA FAMILY
+  // =========================================================
+  const lazar = addPerson("gen3-lazar", "Lazar", "MALE", {
+    rootOrder: 12,
+    branchLabel: "Sulochana Family",
+  });
+  addSpouse("rel-sulochana-lazar", sulochana, lazar);
+
+  const pinky = addPerson("gen4-pinky", "Pinky", "FEMALE", {
+    rootOrder: 1,
+    branchLabel: "Sulochana Family",
+  });
+  const arvind = addPerson("gen4-arvind", "Arvind", "MALE", {
+    rootOrder: 2,
+    branchLabel: "Sulochana Family",
+  });
+  addParents(pinky, sulochana, lazar);
+  addSpouse("rel-pinky-arvind", pinky, arvind);
+  addParents(addPerson("gen5-cherry", "Cherry", "UNKNOWN", { branchLabel: "Sulochana Family" }), pinky, arvind);
+
+  const sweety = addPerson("gen4-sweety", "Sweety", "FEMALE", {
+    rootOrder: 3,
+    branchLabel: "Sulochana Family",
+  });
+  const prem = addPerson("gen4-prem", "Prem", "MALE", {
+    rootOrder: 4,
+    branchLabel: "Sulochana Family",
+  });
+  addParents(sweety, sulochana, lazar);
+  addSpouse("rel-sweety-prem", sweety, prem);
+
+  const amulu = addPerson("gen4-amulu", "Amulu", "FEMALE", {
+    rootOrder: 5,
+    branchLabel: "Sulochana Family",
+  });
+  const sumit = addPerson("gen4-sumit", "Sumit", "MALE", {
+    rootOrder: 6,
+    branchLabel: "Sulochana Family",
+  });
+  addParents(amulu, sulochana, lazar);
+  addSpouse("rel-amulu-sumit", amulu, sumit);
+  addParents(addPerson("gen5-jason", "Jason", "UNKNOWN", { branchLabel: "Sulochana Family" }), amulu, sumit);
+  addParents(addPerson("gen5-jessinia", "Jessinia", "UNKNOWN", { branchLabel: "Sulochana Family" }), amulu, sumit);
+
+  // =========================================================
+  // 4. SUVARNA FAMILY
+  // =========================================================
+  const ananthKumar = addPerson("gen3-ananth-kumar", "Ananth Kumar", "MALE", {
+    rootOrder: 13,
+    branchLabel: "Suvarna Family",
+  });
+  addSpouse("rel-suvarna-ananth", suvarna, ananthKumar);
+
+  const mummy = addPerson("gen4-mummy", "Mummy", "UNKNOWN", {
+    rootOrder: 1,
+    branchLabel: "Suvarna Family",
+  });
+  const baby = addPerson("gen4-baby", "Baby", "UNKNOWN", {
+    rootOrder: 2,
+    branchLabel: "Suvarna Family",
+  });
+  const laddu = addPerson("gen4-laddu", "Laddu", "UNKNOWN", {
+    rootOrder: 3,
+    branchLabel: "Suvarna Family",
+  });
+  addParents(mummy, suvarna, ananthKumar);
+  addParents(baby, suvarna, ananthKumar);
+  addParents(laddu, suvarna, ananthKumar);
+
+  const blessy = addPerson("gen5-blessy", "Blessy", "UNKNOWN", {
+    branchLabel: "Suvarna Family",
+  });
+  addParents(blessy, laddu);
+
+  // Assign "Mekala" surname to:
+  //   1. Root ancestors (Lachamaiah & Shivamma)
+  //   2. Patrilineal Mekala sons and unmarried daughters/descendants
+  //   3. Wives who married Mekala sons
+  // Married Mekala daughters, their husbands, and all their children/descendants
+  // stay without a surname so they can add their own family surname later.
+  const personById = new Map(people.map((p) => [p.id, p]));
+  const childrenByParent = new Map<string, string[]>();
+  const spousesById = new Map<string, string[]>();
+  for (const r of relationships) {
+    if (r.type === "PARENT_CHILD") {
+      const list = childrenByParent.get(r.fromPersonId) ?? [];
+      list.push(r.toPersonId);
+      childrenByParent.set(r.fromPersonId, list);
+    } else if (r.type === "SPOUSE") {
+      const a = spousesById.get(r.fromPersonId) ?? [];
+      a.push(r.toPersonId);
+      spousesById.set(r.fromPersonId, a);
+      const b = spousesById.get(r.toPersonId) ?? [];
+      b.push(r.fromPersonId);
+      spousesById.set(r.toPersonId, b);
+    }
+  }
+  const mekalaIds = new Set<string>();
+  const seen = new Set<string>();
+  const queue = people.filter((p) => p.isRootAncestor).map((p) => p.id);
+  for (const id of queue) {
+    mekalaIds.add(id);
+    seen.add(id);
+  }
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    const rec = personById.get(id);
+    if (!rec) continue;
+    const canPassSurname = rec.isRootAncestor || rec.gender !== "FEMALE";
+    if (!canPassSurname) continue;
+    for (const cid of childrenByParent.get(id) ?? []) {
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      const child = personById.get(cid);
+      if (!child) continue;
+      const isMarriedDaughter =
+        child.gender === "FEMALE" && (spousesById.get(cid)?.length ?? 0) > 0;
+      if (!isMarriedDaughter) {
+        mekalaIds.add(cid);
+        queue.push(cid);
+      }
+    }
+  }
+  // Include wives who married Mekala sons
+  for (const id of Array.from(mekalaIds)) {
+    const rec = personById.get(id);
+    if (!rec || rec.gender === "FEMALE") continue;
+    for (const sid of spousesById.get(id) ?? []) {
+      const sp = personById.get(sid);
+      if (sp && sp.gender === "FEMALE") {
+        mekalaIds.add(sid);
+      }
+    }
+  }
+  for (const p of people) {
+    p.lastName = mekalaIds.has(p.id) ? "Mekala" : "";
+  }
+
+  // Known married-daughter family surnames
+  const gudiseIds = new Set([
+    "gen4-sathyamma",
+    "gen4-narsimlu",
+    "gen5-srujan-raj",
+    "gen5-pruthvi-raj",
+  ]);
+  for (const p of people) {
+    if (gudiseIds.has(p.id)) {
+      p.lastName = "Gudise";
+    }
+  }
+
+  return { people, relationships };
+}
+
+export async function createInitialStore(): Promise<FamilyTreeStore> {
+  const adminEmail = (process.env.ADMIN_EMAIL || "mekalafamily000@gmail.com")
+    .trim()
+    .toLowerCase();
+  const adminName = process.env.ADMIN_NAME?.trim() || "Mekala Abhilash";
+  const adminPassword = process.env.ADMIN_PASSWORD?.trim() || "ChangeMeStrongPassword123!";
+  const passwordHash = await bcrypt.hash(adminPassword, 12);
+  const ts = nowIso();
+  const { people, relationships } = buildMekalaFamilySeed();
+
+  return {
+    version: 2,
+    adminUsers: [
+      {
+        id: "admin-primary",
+        email: adminEmail,
+        name: adminName,
+        passwordHash,
+        role: "ADMIN",
+        createdAt: ts,
+        updatedAt: ts,
+      },
+    ],
+    people,
+    relationships,
+    pendingChanges: [],
+    auditLogs: [],
+  };
+}
+
+// Serialized async mutex so concurrent requests never overwrite one another's changes
+const globalForLock = globalThis as unknown as {
+  __mekalaStoreQueue?: Promise<unknown>;
+};
+
+function runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = globalForLock.__mekalaStoreQueue ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(fn);
+  globalForLock.__mekalaStoreQueue = next;
+  return next;
+}
+
+async function writeStoreAtomic(filePath: string, store: FamilyTreeStore): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+  await writeFile(tempPath, JSON.stringify(store, null, 2), "utf8");
+  await rename(tempPath, filePath);
+}
+
+async function readOrInitStore(): Promise<FamilyTreeStore> {
+  const filePath = getStoreFilePath();
+  try {
+    const raw = await readFile(filePath, "utf8");
+    const parsed = JSON.parse(raw) as FamilyTreeStore;
+    if (
+      parsed &&
+      Array.isArray(parsed.people) &&
+      Array.isArray(parsed.relationships) &&
+      Array.isArray(parsed.pendingChanges) &&
+      Array.isArray(parsed.auditLogs) &&
+      Array.isArray(parsed.adminUsers)
+    ) {
+      return parsed;
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code && code !== "ENOENT") {
+      console.error("Failed to read JSON store, recreating:", err);
+    }
+  }
+
+  const initial = await createInitialStore();
+  await writeStoreAtomic(filePath, initial);
+  return initial;
+}
+
+export async function readStore(): Promise<FamilyTreeStore> {
+  return runExclusive(async () => readOrInitStore());
+}
+
+/**
+ * Runs a read-modify-write mutation atomically under the serialized lock.
+ * Return `{ result, save: true }` to persist updates, or `{ result, save: false }` to abort cleanly.
+ */
+export async function mutateStore<T>(
+  mutator: (store: FamilyTreeStore) => Promise<{ result: T; save?: boolean }> | { result: T; save?: boolean }
+): Promise<T> {
+  return runExclusive(async () => {
+    const store = await readOrInitStore();
+    const { result, save = true } = await mutator(store);
+    if (save) {
+      await writeStoreAtomic(getStoreFilePath(), store);
+    }
+    return result;
+  });
+}
+
+export function stripPersonRecord(p: PersonRecord): PersonDTO {
+  return {
+    id: p.id,
+    firstName: p.firstName,
+    lastName: p.lastName,
+    displayName: p.displayName,
+    alternateName: p.alternateName,
+    gender: p.gender,
+    birthYear: p.birthYear,
+    birthDate: p.birthDate,
+    deathYear: p.deathYear,
+    deathDate: p.deathDate,
+    isLiving: p.isLiving,
+    photoUrl: p.photoUrl,
+    location: p.location,
+    occupation: p.occupation,
+    bio: p.bio,
+    isRootAncestor: p.isRootAncestor,
+    rootOrder: p.rootOrder,
+    generationOverride: p.generationOverride,
+    branchLabel: p.branchLabel,
+  };
+}
+
+export function stripRelationshipRecord(r: RelationshipRecord): RelationshipDTO {
+  return {
+    id: r.id,
+    type: r.type,
+    fromPersonId: r.fromPersonId,
+    toPersonId: r.toPersonId,
+    marriageYear: r.marriageYear,
+    notes: r.notes,
+  };
+}
