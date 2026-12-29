@@ -290,7 +290,7 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     const init = await readStore();
     assert.ok(init.people.some((p) => p.id === "gen1-lachamaiah" && p.isRootAncestor));
     assert.ok(init.people.some((p) => p.id === "gen1-shivamma" && p.isRootAncestor));
-    assert.equal(init.people.length, 60);
+    assert.equal(init.people.length, 58);
     const treeCheck = buildTreeResponse(init.people, init.relationships);
     assert.equal(treeCheck.stats.maxGeneration, 5);
     assert.equal(treeCheck.rootFocus.x, 0);

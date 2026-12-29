@@ -125,7 +125,7 @@ function getRedisRestConfig(): { url: string; token: string } | null {
   return { url, token };
 }
 
-const REDIS_STORE_KEY = "mekala:family-tree:v2";
+const REDIS_STORE_KEY = "mekala:family-tree:v3";
 
 function isValidStoreShape(parsed: unknown): parsed is FamilyTreeStore {
   if (!parsed || typeof parsed !== "object") return false;
@@ -409,14 +409,8 @@ export function buildMekalaFamilySeed(): {
   });
   addParents(prabhakar, johnwesely, sunandhamma);
   addSpouse("rel-prabhakar-swarna", prabhakar, swarnaLatha);
-  const jayakar = addPerson("gen5-jayakar", "Jayakar (Bunny)", "UNKNOWN", { branchLabel: "Johnwesely Family" });
-  const kamalakar = addPerson("gen5-kamalakar", "Kamalakar (Chinna)", "UNKNOWN", { branchLabel: "Johnwesely Family" });
-  addParents(jayakar, prabhakar, swarnaLatha);
-  addParents(kamalakar, prabhakar, swarnaLatha);
-  const sarah = addPerson("gen5-sarah", "Sarah", "FEMALE", { branchLabel: "Johnwesely Family" });
-  const glory = addPerson("gen5-glory", "Glory", "FEMALE", { branchLabel: "Johnwesely Family" });
-  addSpouse("rel-jayakar-sarah", jayakar, sarah);
-  addSpouse("rel-kamalakar-glory", kamalakar, glory);
+  addParents(addPerson("gen5-jayakar", "Jayakar (Bunny)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
+  addParents(addPerson("gen5-kamalakar", "Kamalakar (Chinna)", "UNKNOWN", { branchLabel: "Johnwesely Family" }), prabhakar, swarnaLatha);
 
   const bhaskar = addPerson("gen4-bhaskar", "Bhaskar", "MALE", {
     rootOrder: 3,
