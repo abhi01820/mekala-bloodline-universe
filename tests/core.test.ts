@@ -952,6 +952,72 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
       pruthviLoaded.photoUrl,
       "/api/uploads/123e4567-e89b-12d3-a456-426614174000"
     );
+    assert.ok(loadedOrderStore.appliedMigrations?.includes("order-srujan-before-pruthvi-v2"));
+
+    // Also works if Srujan Raj and Pruthvi Raj were recreated with custom IDs and reversed rootOrder
+    kv.set(
+      "mekala:family-tree:v3",
+      JSON.stringify({
+        version: 2,
+        adminUsers: [],
+        people: [
+          {
+            id: "person-pruthvi-custom",
+            firstName: "Pruthvi Raj",
+            lastName: "Gudise",
+            displayName: "Pruthvi Raj",
+            alternateName: null,
+            gender: "MALE",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: "/api/uploads/123e4567-e89b-12d3-a456-426614174000",
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: 1,
+            generationOverride: null,
+            branchLabel: "Johnwesely Family",
+            normalizedKey: "pruthvi raj",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            id: "person-srujan-custom",
+            firstName: "Srujan Raj",
+            lastName: "Gudise",
+            displayName: "Srujan Raj",
+            alternateName: null,
+            gender: "MALE",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: "/api/uploads/223e4567-e89b-12d3-a456-426614174000",
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: 2,
+            generationOverride: null,
+            branchLabel: "Johnwesely Family",
+            normalizedKey: "srujan raj",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        relationships: [],
+        pendingChanges: [],
+        auditLogs: [],
+      })
+    );
+    const customOrderStore = await readStore();
+    assert.equal(customOrderStore.people.find((p) => p.id === "person-srujan-custom")?.rootOrder, 1);
+    assert.equal(customOrderStore.people.find((p) => p.id === "person-pruthvi-custom")?.rootOrder, 2);
 
     // Existing Redis store gets non-destructive Balappa addition once and keeps photos/deletions
     kv.set(

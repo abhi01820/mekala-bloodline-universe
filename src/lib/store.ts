@@ -786,6 +786,7 @@ export function buildMekalaFamilySeed(): {
 }
 
 const BALAPPA_DIWAKAR_MIGRATION_ID = "balappa-diwakar-family-v1";
+const SRUJAN_PRUTHVI_ORDER_MIGRATION_ID = "order-srujan-before-pruthvi-v2";
 
 function buildBalappaFamilyAddition(): {
   people: PersonRecord[];
@@ -974,7 +975,7 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
 
   return {
     version: 2,
-    appliedMigrations: [BALAPPA_DIWAKAR_MIGRATION_ID],
+    appliedMigrations: [BALAPPA_DIWAKAR_MIGRATION_ID, SRUJAN_PRUTHVI_ORDER_MIGRATION_ID],
     adminUsers: [
       {
         id: "admin-primary",
@@ -1027,28 +1028,58 @@ async function writeStoreAtomic(filePath: string, store: FamilyTreeStore): Promi
   }
 }
 
+function findSrujanAndPruthviSiblings(store: FamilyTreeStore): {
+  srujan?: PersonRecord;
+  pruthvi?: PersonRecord;
+} {
+  const byIdSrujan = store.people.find((p) => p.id === "gen5-srujan-raj");
+  const byIdPruthvi = store.people.find((p) => p.id === "gen5-pruthvi-raj");
+  if (byIdSrujan && byIdPruthvi) {
+    return { srujan: byIdSrujan, pruthvi: byIdPruthvi };
+  }
+
+  const isNameMatch = (p: PersonRecord, target: string) => {
+    const d = (p.displayName || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const f = (p.firstName || "").trim().toLowerCase().replace(/\s+/g, " ");
+    return d === target || f === target;
+  };
+  const srujanCandidates = store.people.filter((p) => isNameMatch(p, "srujan raj"));
+  const pruthviCandidates = store.people.filter((p) => isNameMatch(p, "pruthvi raj"));
+  for (const s of srujanCandidates) {
+    const sParents = new Set(
+      store.relationships
+        .filter((r) => r.type === "PARENT_CHILD" && r.toPersonId === s.id)
+        .map((r) => r.fromPersonId)
+    );
+    for (const p of pruthviCandidates) {
+      const sharesParent = store.relationships.some(
+        (r) => r.type === "PARENT_CHILD" && r.toPersonId === p.id && sParents.has(r.fromPersonId)
+      );
+      if (sharesParent || (s.lastName.toLowerCase() === "gudise" && p.lastName.toLowerCase() === "gudise")) {
+        return { srujan: s, pruthvi: p };
+      }
+    }
+  }
+  return { srujan: byIdSrujan ?? srujanCandidates[0], pruthvi: byIdPruthvi ?? pruthviCandidates[0] };
+}
+
 function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
   let changed = false;
+  const migrations = store.appliedMigrations ? [...store.appliedMigrations] : [];
 
-  // Keep Srujan Raj before Pruthvi Raj without resetting existing Redis data/photos.
-  const srujan = store.people.find((p) => p.id === "gen5-srujan-raj");
-  const pruthvi = store.people.find((p) => p.id === "gen5-pruthvi-raj");
-  if (
-    srujan &&
-    pruthvi &&
-    srujan.rootOrder == null &&
-    pruthvi.rootOrder == null &&
-    srujan.birthYear == null &&
-    pruthvi.birthYear == null
-  ) {
-    srujan.rootOrder = 1;
-    pruthvi.rootOrder = 2;
-    changed = true;
+  // Keep Srujan Raj before Pruthvi Raj (works even if either was recreated with a new ID).
+  if (!migrations.includes(SRUJAN_PRUTHVI_ORDER_MIGRATION_ID)) {
+    const { srujan, pruthvi } = findSrujanAndPruthviSiblings(store);
+    if (srujan && pruthvi) {
+      srujan.rootOrder = 1;
+      pruthvi.rootOrder = 2;
+      migrations.push(SRUJAN_PRUTHVI_ORDER_MIGRATION_ID);
+      changed = true;
+    }
   }
 
   // One-time non-destructive addition of Balappa -> Diwakar & Varamma, Diwakar + Sulochana -> Kiriti, Keerthi, Pinky & husbands.
   // Recorded in appliedMigrations so any future edits/renames/deletes by the user are permanently preserved.
-  const migrations = store.appliedMigrations ?? [];
   if (
     !migrations.includes(BALAPPA_DIWAKAR_MIGRATION_ID) &&
     store.people.some((p) => p.id === "gen2-balappa")
@@ -1072,8 +1103,12 @@ function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
         existingRelIds.add(rel.id);
       }
     }
-    store.appliedMigrations = [...migrations, BALAPPA_DIWAKAR_MIGRATION_ID];
+    migrations.push(BALAPPA_DIWAKAR_MIGRATION_ID);
     changed = true;
+  }
+
+  if (changed) {
+    store.appliedMigrations = migrations;
   }
 
   return changed;

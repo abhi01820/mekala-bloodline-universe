@@ -216,7 +216,16 @@ function FamilyTreeInner() {
 
   const buildSignature = (data: TreeResponseDTO) =>
     JSON.stringify({
-      p: data.people.map((p) => [p.id, p.firstName, p.lastName, p.displayName, p.photoUrl, p.gender]),
+      p: data.people.map((p) => [
+        p.id,
+        p.firstName,
+        p.lastName,
+        p.displayName,
+        p.photoUrl,
+        p.gender,
+        p.rootOrder,
+        p.birthYear,
+      ]),
       r: data.relationships.map((r) => [r.id, r.type, r.fromPersonId, r.toPersonId]),
     });
 
