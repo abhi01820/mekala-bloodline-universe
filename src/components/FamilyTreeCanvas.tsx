@@ -46,6 +46,7 @@ import {
 } from "./SuggestChangeModal";
 import { SaveDraftModal } from "./SaveDraftModal";
 import { SiteFooter } from "./SiteFooter";
+import { StarfieldBackground } from "./StarfieldBackground";
 
 const nodeTypes = {
   personNode: PersonNode,
@@ -227,6 +228,7 @@ function FamilyTreeInner() {
         p.birthYear,
       ]),
       r: data.relationships.map((r) => [r.id, r.type, r.fromPersonId, r.toPersonId]),
+      n: data.nodes.map((n) => [n.id, Math.round(n.position.x), Math.round(n.position.y)]),
     });
 
   const loadTree = useCallback(async (silent = false) => {
@@ -637,13 +639,15 @@ function FamilyTreeInner() {
       {/* Edit Mode Hint Banner */}
       {editMode && (
         <div className="bg-amber-50 border-b border-amber-300 px-4 py-1.5 text-center text-xs text-amber-900 font-medium shrink-0">
-          Edit Mode Active — Click any person to update their photo/name or add Wife, Husband, Child, Sibling, or Parent. Click{" "}
+          Edit Mode Active — Click any person to edit their name/photo, delete them, or add Wife, Husband, Child, Sibling, or Parent. Click{" "}
           <strong>Save{drafts.length > 0 ? ` (${drafts.length})` : ""}</strong> when done to send for approval.
         </div>
       )}
 
       {/* Main Interactive Tree Canvas */}
-      <main ref={containerRef} className="relative flex-1 w-full overflow-hidden">
+      <main ref={containerRef} className="relative flex-1 w-full overflow-hidden bg-[#F9DAE9]">
+        <StarfieldBackground />
+
         {loading && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#F9DAE9]/90 gap-3">
             <Loader2 className="h-8 w-8 animate-spin text-heritage-700" />
@@ -670,6 +674,7 @@ function FamilyTreeInner() {
 
         {tree && !error && (
           <ReactFlow
+            className="relative z-10"
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
@@ -693,9 +698,9 @@ function FamilyTreeInner() {
           >
             <Background
               variant={BackgroundVariant.Dots}
-              gap={24}
-              size={1.25}
-              color="#D4A3BA"
+              gap={28}
+              size={1}
+              color="rgba(212, 163, 186, 0.42)"
             />
             <Controls showInteractive={false} position="bottom-left" />
             {showMinimap && (

@@ -246,7 +246,7 @@ export function PersonDrawer({
               className="btn-primary w-full py-2.5 text-sm"
             >
               <Camera className="h-4 w-4" />
-              Update Photo / Name
+              Edit Name / Photo
             </button>
 
             <div className="space-y-2">
@@ -361,7 +361,7 @@ export function PersonDrawer({
         <p className="text-[11px] text-center text-heritage-900/50">
           {editMode
             ? "Changes stay in your draft until you click Save in the top bar."
-            : "Click Edit in the top bar to update photos or add relationships."}
+            : "Click Edit in the top bar to edit names, update photos, delete members, or add relationships."}
         </p>
       </div>
     </aside>

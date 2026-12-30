@@ -231,12 +231,37 @@ export function buildTreeResponse(
 
   const personOrder = new Map(people.map((p, idx) => [p.id, idx]));
 
+  const normalizeName = (p?: PersonDTO) =>
+    (p?.displayName || p?.firstName || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+  const getFixedSiblingPriority = (a?: PersonDTO, b?: PersonDTO): number => {
+    if (!a || !b) return 0;
+    if (a.birthYear != null && b.birthYear != null && a.birthYear !== b.birthYear) {
+      return 0;
+    }
+    const na = normalizeName(a);
+    const nb = normalizeName(b);
+    const isSrujan = (p: PersonDTO, n: string) => p.id === "gen5-srujan-raj" || n === "srujan raj";
+    const isPruthvi = (p: PersonDTO, n: string) => p.id === "gen5-pruthvi-raj" || n === "pruthvi raj";
+    if (isSrujan(a, na) && isPruthvi(b, nb)) return -1;
+    if (isPruthvi(a, na) && isSrujan(b, nb)) return 1;
+    const isMoon = (p: PersonDTO, n: string) => p.id === "gen5-moon" || n === "moon";
+    const isGarden = (p: PersonDTO, n: string) => p.id === "gen5-garden" || n === "garden";
+    if (isMoon(a, na) && isGarden(b, nb)) return -1;
+    if (isGarden(a, na) && isMoon(b, nb)) return 1;
+    return 0;
+  };
+
   const sortIds = (ids: string[]) =>
     [...ids].sort((a, b) => {
       const pa = personMap.get(a);
       const pb = personMap.get(b);
       if ((pa?.isRootAncestor ?? false) !== (pb?.isRootAncestor ?? false)) {
         return pa?.isRootAncestor ? -1 : 1;
+      }
+      const fixedOrder = getFixedSiblingPriority(pa, pb);
+      if (fixedOrder !== 0) {
+        return fixedOrder;
       }
       if ((pa?.rootOrder ?? 999) !== (pb?.rootOrder ?? 999)) {
         return (pa?.rootOrder ?? 999) - (pb?.rootOrder ?? 999);

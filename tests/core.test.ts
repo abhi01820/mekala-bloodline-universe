@@ -1103,6 +1103,45 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
     assert.equal(moonGardenStore.people.find((p) => p.id === "gen5-garden")?.rootOrder, 2);
     assert.ok(moonGardenStore.appliedMigrations?.includes("order-moon-before-garden-v1"));
 
+    // Tree layout strictly renders Srujan Raj left of Pruthvi Raj and Moon left of Garden even with reversed rootOrder
+    const forcedOrderTree = buildTreeResponse(
+      [
+        { ...samplePeople[0], id: "gen4-sathyamma", isRootAncestor: true, rootOrder: 1 },
+        { ...samplePeople[1], id: "gen4-narsimlu", isRootAncestor: true, rootOrder: 2 },
+        {
+          ...samplePeople[4],
+          id: "custom-pruthvi",
+          firstName: "Pruthvi Raj",
+          lastName: "Gudise",
+          displayName: "Pruthvi Raj",
+          isRootAncestor: false,
+          rootOrder: 1,
+          birthYear: null,
+        },
+        {
+          ...samplePeople[4],
+          id: "custom-srujan",
+          firstName: "Srujan Raj",
+          lastName: "Gudise",
+          displayName: "Srujan Raj",
+          isRootAncestor: false,
+          rootOrder: 2,
+          birthYear: null,
+        },
+      ],
+      [
+        { id: "fp1", type: "SPOUSE", fromPersonId: "gen4-sathyamma", toPersonId: "gen4-narsimlu", marriageYear: null, notes: null },
+        { id: "fp2", type: "PARENT_CHILD", fromPersonId: "gen4-sathyamma", toPersonId: "custom-pruthvi", marriageYear: null, notes: null },
+        { id: "fp3", type: "PARENT_CHILD", fromPersonId: "gen4-sathyamma", toPersonId: "custom-srujan", marriageYear: null, notes: null },
+      ]
+    );
+    const forcedSrujan = forcedOrderTree.nodes.find((n) => n.id === "custom-srujan")!;
+    const forcedPruthvi = forcedOrderTree.nodes.find((n) => n.id === "custom-pruthvi")!;
+    assert.ok(
+      forcedSrujan.position.x < forcedPruthvi.position.x,
+      "Srujan Raj must always render left of Pruthvi Raj even if rootOrder was reversed"
+    );
+
     // Existing Redis store gets non-destructive Balappa addition once and keeps photos/deletions
     kv.set(
       "mekala:family-tree:v3",
