@@ -302,7 +302,7 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     const init = await readStore();
     assert.ok(init.people.some((p) => p.id === "gen1-lachamaiah" && p.isRootAncestor));
     assert.ok(init.people.some((p) => p.id === "gen1-shivamma" && p.isRootAncestor));
-    assert.equal(init.people.length, 67);
+    assert.equal(init.people.length, 68);
     const treeCheck = buildTreeResponse(init.people, init.relationships);
     assert.equal(treeCheck.stats.maxGeneration, 5);
     assert.equal(treeCheck.rootFocus.x, 0);
@@ -312,22 +312,37 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
       srujanNode.position.x < pruthviNode.position.x,
       "Srujan Raj should appear to the left of Pruthvi Raj"
     );
+    const moonNode = treeCheck.nodes.find((n) => n.id === "gen5-moon")!;
+    const gardenNode = treeCheck.nodes.find((n) => n.id === "gen5-garden")!;
+    assert.ok(
+      moonNode.position.x < gardenNode.position.x,
+      "Moon should appear to the left of Garden"
+    );
 
-    // Balappa branch order, generations, and zero overlaps across entire tree
+    // Balappa + Ratnamma branch order, names, generations, and zero overlaps across entire tree
+    const balappaNode = treeCheck.nodes.find((n) => n.id === "gen2-balappa")!;
+    const ratnammaNode = treeCheck.nodes.find((n) => n.id === "gen2-ratnamma")!;
     const diwakarNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-diwakar")!;
     const varammaNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-varamma")!;
-    const sulochanaBNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-sulochana")!;
+    const swaroopaNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-sulochana")!;
     const kiritiNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-kiriti")!;
     const keerthiNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-keerthi")!;
     const pinkyBNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-pinky")!;
-    assert.ok(diwakarNode && varammaNode && sulochanaBNode && kiritiNode && keerthiNode && pinkyBNode);
+    assert.ok(
+      balappaNode && ratnammaNode && diwakarNode && varammaNode && swaroopaNode && kiritiNode && keerthiNode && pinkyBNode
+    );
+    assert.ok(balappaNode.position.x < ratnammaNode.position.x, "Balappa should appear left of Ratnamma");
+    assert.equal((ratnammaNode.data as { generation: number }).generation, 2);
+    assert.equal(init.people.find((p) => p.id === "gen2-ratnamma")?.lastName, "Mekala");
     assert.ok(diwakarNode.position.x < varammaNode.position.x, "Diwakar should appear before Varamma");
     assert.ok(kiritiNode.position.x < keerthiNode.position.x, "Kiriti should appear before Keerthi");
     assert.ok(keerthiNode.position.x < pinkyBNode.position.x, "Keerthi should appear before Pinky");
     assert.equal((diwakarNode.data as { generation: number }).generation, 3);
     assert.equal((kiritiNode.data as { generation: number }).generation, 4);
     assert.equal(init.people.find((p) => p.id === "gen3-balappa-diwakar")?.lastName, "Mekala");
+    assert.equal(init.people.find((p) => p.id === "gen3-balappa-sulochana")?.displayName, "Swaroopa");
     assert.equal(init.people.find((p) => p.id === "gen3-balappa-sulochana")?.lastName, "Mekala");
+    assert.equal(init.people.find((p) => p.id === "gen3-sulochana")?.displayName, "Sulochana");
     assert.equal(init.people.find((p) => p.id === "gen4-balappa-kiriti")?.lastName, "");
 
     const allPersonNodes = treeCheck.nodes.filter((n) => n.type === "personNode");
@@ -1021,6 +1036,73 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
     assert.equal(customOrderStore.people.find((p) => p.id === "person-srujan-custom")?.rootOrder, 1);
     assert.equal(customOrderStore.people.find((p) => p.id === "person-pruthvi-custom")?.rootOrder, 2);
 
+    // Moon before Garden migration works on existing Redis store with null rootOrder
+    kv.set(
+      "mekala:family-tree:v3",
+      JSON.stringify({
+        version: 2,
+        appliedMigrations: ["balappa-diwakar-family-v1", "order-srujan-before-pruthvi-v2"],
+        adminUsers: [],
+        people: [
+          {
+            id: "gen5-garden",
+            firstName: "Garden",
+            lastName: "Mekala",
+            displayName: "Garden",
+            alternateName: null,
+            gender: "UNKNOWN",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: null,
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: null,
+            generationOverride: null,
+            branchLabel: "Prakasham Family",
+            normalizedKey: "garden",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            id: "gen5-moon",
+            firstName: "Moon",
+            lastName: "Mekala",
+            displayName: "Moon",
+            alternateName: null,
+            gender: "UNKNOWN",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: null,
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: null,
+            generationOverride: null,
+            branchLabel: "Prakasham Family",
+            normalizedKey: "moon",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        relationships: [],
+        pendingChanges: [],
+        auditLogs: [],
+      })
+    );
+    const moonGardenStore = await readStore();
+    assert.equal(moonGardenStore.people.find((p) => p.id === "gen5-moon")?.rootOrder, 1);
+    assert.equal(moonGardenStore.people.find((p) => p.id === "gen5-garden")?.rootOrder, 2);
+    assert.ok(moonGardenStore.appliedMigrations?.includes("order-moon-before-garden-v1"));
+
     // Existing Redis store gets non-destructive Balappa addition once and keeps photos/deletions
     kv.set(
       "mekala:family-tree:v3",
@@ -1059,10 +1141,16 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
       })
     );
     const migratedStore = await readStore();
+    assert.ok(migratedStore.people.some((p) => p.id === "gen2-ratnamma"));
     assert.ok(migratedStore.people.some((p) => p.id === "gen3-balappa-diwakar"));
     assert.ok(migratedStore.people.some((p) => p.id === "gen3-balappa-varamma"));
     assert.ok(migratedStore.people.some((p) => p.id === "gen4-balappa-pinky-husband"));
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen3-balappa-sulochana")?.displayName,
+      "Swaroopa"
+    );
     assert.ok(migratedStore.appliedMigrations?.includes("balappa-diwakar-family-v1"));
+    assert.ok(migratedStore.appliedMigrations?.includes("balappa-ratnamma-swaroopa-v1"));
 
     // Deleting a newly migrated member stays deleted on subsequent reads (never resurrected)
     migratedStore.people = migratedStore.people.filter((p) => p.id !== "gen4-balappa-pinky-husband");

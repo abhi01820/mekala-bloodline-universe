@@ -657,8 +657,22 @@ export function buildMekalaFamilySeed(): {
   });
   addParents(anilKumar, prakasham, premilamma);
   addSpouse("rel-anil-indira", anilKumar, indira);
-  addParents(addPerson("gen5-moon", "Moon", "UNKNOWN", { branchLabel: "Prakasham Family" }), anilKumar, indira);
-  addParents(addPerson("gen5-garden", "Garden", "UNKNOWN", { branchLabel: "Prakasham Family" }), anilKumar, indira);
+  addParents(
+    addPerson("gen5-moon", "Moon", "UNKNOWN", {
+      rootOrder: 1,
+      branchLabel: "Prakasham Family",
+    }),
+    anilKumar,
+    indira
+  );
+  addParents(
+    addPerson("gen5-garden", "Garden", "UNKNOWN", {
+      rootOrder: 2,
+      branchLabel: "Prakasham Family",
+    }),
+    anilKumar,
+    indira
+  );
 
   const sunderRaj = addPerson("gen4-sunder-raj", "Sunder Raj (Anandam)", "MALE", {
     rootOrder: 3,
@@ -852,13 +866,25 @@ export function buildMekalaFamilySeed(): {
 }
 
 const BALAPPA_DIWAKAR_MIGRATION_ID = "balappa-diwakar-family-v1";
+const BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID = "balappa-ratnamma-swaroopa-v1";
 const SRUJAN_PRUTHVI_ORDER_MIGRATION_ID = "order-srujan-before-pruthvi-v2";
+const MOON_GARDEN_ORDER_MIGRATION_ID = "order-moon-before-garden-v1";
 
 function buildBalappaFamilyAddition(): {
   people: PersonRecord[];
   relationships: RelationshipRecord[];
 } {
   const people: PersonRecord[] = [
+    makeSeedPerson({
+      id: "gen2-ratnamma",
+      firstName: "Ratnamma",
+      lastName: "Mekala",
+      displayName: "Ratnamma",
+      gender: "FEMALE",
+      isLiving: false,
+      rootOrder: 6,
+      branchLabel: "Balappa Branch",
+    }),
     makeSeedPerson({
       id: "gen3-balappa-diwakar",
       firstName: "Diwakar",
@@ -881,9 +907,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen3-balappa-sulochana",
-      firstName: "Sulochana",
+      firstName: "Swaroopa",
       lastName: "Mekala",
-      displayName: "Sulochana",
+      displayName: "Swaroopa",
       gender: "FEMALE",
       isLiving: true,
       rootOrder: 3,
@@ -953,15 +979,33 @@ function buildBalappaFamilyAddition(): {
 
   const relationships: RelationshipRecord[] = [
     makeSeedRelationship(
+      "rel-balappa-ratnamma",
+      "SPOUSE",
+      "gen2-balappa",
+      "gen2-ratnamma"
+    ),
+    makeSeedRelationship(
       "rel-pc-gen2-balappa-gen3-balappa-diwakar",
       "PARENT_CHILD",
       "gen2-balappa",
       "gen3-balappa-diwakar"
     ),
     makeSeedRelationship(
+      "rel-pc-gen2-ratnamma-gen3-balappa-diwakar",
+      "PARENT_CHILD",
+      "gen2-ratnamma",
+      "gen3-balappa-diwakar"
+    ),
+    makeSeedRelationship(
       "rel-pc-gen2-balappa-gen3-balappa-varamma",
       "PARENT_CHILD",
       "gen2-balappa",
+      "gen3-balappa-varamma"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen2-ratnamma-gen3-balappa-varamma",
+      "PARENT_CHILD",
+      "gen2-ratnamma",
       "gen3-balappa-varamma"
     ),
     makeSeedRelationship(
@@ -1041,7 +1085,12 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
 
   return {
     version: 2,
-    appliedMigrations: [BALAPPA_DIWAKAR_MIGRATION_ID, SRUJAN_PRUTHVI_ORDER_MIGRATION_ID],
+    appliedMigrations: [
+      BALAPPA_DIWAKAR_MIGRATION_ID,
+      BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID,
+      SRUJAN_PRUTHVI_ORDER_MIGRATION_ID,
+      MOON_GARDEN_ORDER_MIGRATION_ID,
+    ],
     adminUsers: [
       {
         id: "admin-primary",
@@ -1094,14 +1143,18 @@ async function writeStoreAtomic(filePath: string, store: FamilyTreeStore): Promi
   }
 }
 
-function findSrujanAndPruthviSiblings(store: FamilyTreeStore): {
-  srujan?: PersonRecord;
-  pruthvi?: PersonRecord;
-} {
-  const byIdSrujan = store.people.find((p) => p.id === "gen5-srujan-raj");
-  const byIdPruthvi = store.people.find((p) => p.id === "gen5-pruthvi-raj");
-  if (byIdSrujan && byIdPruthvi) {
-    return { srujan: byIdSrujan, pruthvi: byIdPruthvi };
+function findSiblingPairByIdOrName(
+  store: FamilyTreeStore,
+  firstId: string,
+  secondId: string,
+  firstNameKey: string,
+  secondNameKey: string,
+  preferredSurname?: string
+): { first?: PersonRecord; second?: PersonRecord } {
+  const byIdFirst = store.people.find((p) => p.id === firstId);
+  const byIdSecond = store.people.find((p) => p.id === secondId);
+  if (byIdFirst && byIdSecond) {
+    return { first: byIdFirst, second: byIdSecond };
   }
 
   const isNameMatch = (p: PersonRecord, target: string) => {
@@ -1109,24 +1162,31 @@ function findSrujanAndPruthviSiblings(store: FamilyTreeStore): {
     const f = (p.firstName || "").trim().toLowerCase().replace(/\s+/g, " ");
     return d === target || f === target;
   };
-  const srujanCandidates = store.people.filter((p) => isNameMatch(p, "srujan raj"));
-  const pruthviCandidates = store.people.filter((p) => isNameMatch(p, "pruthvi raj"));
-  for (const s of srujanCandidates) {
-    const sParents = new Set(
+  const firstCandidates = store.people.filter((p) => isNameMatch(p, firstNameKey));
+  const secondCandidates = store.people.filter((p) => isNameMatch(p, secondNameKey));
+  for (const a of firstCandidates) {
+    const aParents = new Set(
       store.relationships
-        .filter((r) => r.type === "PARENT_CHILD" && r.toPersonId === s.id)
+        .filter((r) => r.type === "PARENT_CHILD" && r.toPersonId === a.id)
         .map((r) => r.fromPersonId)
     );
-    for (const p of pruthviCandidates) {
+    for (const b of secondCandidates) {
       const sharesParent = store.relationships.some(
-        (r) => r.type === "PARENT_CHILD" && r.toPersonId === p.id && sParents.has(r.fromPersonId)
+        (r) => r.type === "PARENT_CHILD" && r.toPersonId === b.id && aParents.has(r.fromPersonId)
       );
-      if (sharesParent || (s.lastName.toLowerCase() === "gudise" && p.lastName.toLowerCase() === "gudise")) {
-        return { srujan: s, pruthvi: p };
+      const matchesSurname =
+        Boolean(preferredSurname) &&
+        a.lastName.toLowerCase() === preferredSurname &&
+        b.lastName.toLowerCase() === preferredSurname;
+      if (sharesParent || matchesSurname) {
+        return { first: a, second: b };
       }
     }
   }
-  return { srujan: byIdSrujan ?? srujanCandidates[0], pruthvi: byIdPruthvi ?? pruthviCandidates[0] };
+  return {
+    first: byIdFirst ?? firstCandidates[0],
+    second: byIdSecond ?? secondCandidates[0],
+  };
 }
 
 function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
@@ -1135,11 +1195,35 @@ function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
 
   // Keep Srujan Raj before Pruthvi Raj (works even if either was recreated with a new ID).
   if (!migrations.includes(SRUJAN_PRUTHVI_ORDER_MIGRATION_ID)) {
-    const { srujan, pruthvi } = findSrujanAndPruthviSiblings(store);
+    const { first: srujan, second: pruthvi } = findSiblingPairByIdOrName(
+      store,
+      "gen5-srujan-raj",
+      "gen5-pruthvi-raj",
+      "srujan raj",
+      "pruthvi raj",
+      "gudise"
+    );
     if (srujan && pruthvi) {
       srujan.rootOrder = 1;
       pruthvi.rootOrder = 2;
       migrations.push(SRUJAN_PRUTHVI_ORDER_MIGRATION_ID);
+      changed = true;
+    }
+  }
+
+  // Keep Moon before Garden (works even if either was recreated with a new ID).
+  if (!migrations.includes(MOON_GARDEN_ORDER_MIGRATION_ID)) {
+    const { first: moon, second: garden } = findSiblingPairByIdOrName(
+      store,
+      "gen5-moon",
+      "gen5-garden",
+      "moon",
+      "garden"
+    );
+    if (moon && garden) {
+      moon.rootOrder = 1;
+      garden.rootOrder = 2;
+      migrations.push(MOON_GARDEN_ORDER_MIGRATION_ID);
       changed = true;
     }
   }
@@ -1170,6 +1254,83 @@ function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
       }
     }
     migrations.push(BALAPPA_DIWAKAR_MIGRATION_ID);
+    changed = true;
+  }
+
+  // One-time non-destructive update: Balappa + Ratnamma, and Diwakar's wife Sulochana -> Swaroopa.
+  if (
+    !migrations.includes(BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID) &&
+    store.people.some((p) => p.id === "gen2-balappa")
+  ) {
+    if (!store.people.some((p) => p.id === "gen2-ratnamma")) {
+      store.people.push(
+        makeSeedPerson({
+          id: "gen2-ratnamma",
+          firstName: "Ratnamma",
+          lastName: "Mekala",
+          displayName: "Ratnamma",
+          gender: "FEMALE",
+          isLiving: false,
+          rootOrder: 6,
+          branchLabel: "Balappa Branch",
+        })
+      );
+    }
+
+    const existingRelIds = new Set(store.relationships.map((r) => r.id));
+    const hasSpousePair = store.relationships.some(
+      (r) =>
+        r.type === "SPOUSE" &&
+        ((r.fromPersonId === "gen2-balappa" && r.toPersonId === "gen2-ratnamma") ||
+          (r.fromPersonId === "gen2-ratnamma" && r.toPersonId === "gen2-balappa"))
+    );
+    if (!hasSpousePair && !existingRelIds.has("rel-balappa-ratnamma")) {
+      store.relationships.push(
+        makeSeedRelationship("rel-balappa-ratnamma", "SPOUSE", "gen2-balappa", "gen2-ratnamma")
+      );
+      existingRelIds.add("rel-balappa-ratnamma");
+    }
+
+    const diwakar = store.people.find((p) => p.id === "gen3-balappa-diwakar");
+    const varamma = store.people.find((p) => p.id === "gen3-balappa-varamma");
+    for (const child of [diwakar, varamma]) {
+      if (!child) continue;
+      const relId = `rel-pc-gen2-ratnamma-${child.id}`;
+      const alreadyLinked = store.relationships.some(
+        (r) =>
+          r.type === "PARENT_CHILD" &&
+          r.fromPersonId === "gen2-ratnamma" &&
+          r.toPersonId === child.id
+      );
+      if (!alreadyLinked && !existingRelIds.has(relId)) {
+        store.relationships.push(
+          makeSeedRelationship(relId, "PARENT_CHILD", "gen2-ratnamma", child.id)
+        );
+        existingRelIds.add(relId);
+      }
+    }
+
+    // Rename Diwakar's wife from Sulochana -> Swaroopa (never touches Ramappa branch gen3-sulochana!)
+    const diwakarWife =
+      store.people.find((p) => p.id === "gen3-balappa-sulochana") ??
+      store.people.find((p) => {
+        if (!diwakar) return false;
+        const isSpouseOfDiwakar = store.relationships.some(
+          (r) =>
+            r.type === "SPOUSE" &&
+            ((r.fromPersonId === diwakar.id && r.toPersonId === p.id) ||
+              (r.toPersonId === diwakar.id && r.fromPersonId === p.id))
+        );
+        return isSpouseOfDiwakar && p.displayName.trim().toLowerCase() === "sulochana";
+      });
+    if (diwakarWife && diwakarWife.id !== "gen3-sulochana") {
+      diwakarWife.firstName = "Swaroopa";
+      diwakarWife.displayName = "Swaroopa";
+      diwakarWife.normalizedKey = makeNormalizedKey("Swaroopa");
+      diwakarWife.updatedAt = nowIso();
+    }
+
+    migrations.push(BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID);
     changed = true;
   }
 
