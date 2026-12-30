@@ -17,6 +17,8 @@ import { formatPersonFullName, getInitials, getPersonNameParts } from "../src/li
 import { buildApprovalEmailContent } from "../src/lib/email";
 import {
   createId,
+  extractLocalUploadFilename,
+  extractRedisPhotoId,
   getStorageStatus,
   getUploadedPhotoFromRedis,
   isValidPhotoId,
@@ -1264,5 +1266,193 @@ test("BATCH_UPDATE DELETE_PERSON removes a member and their links, protects root
     if (prevPath === undefined) delete process.env.DATA_STORE_PATH;
     else process.env.DATA_STORE_PATH = prevPath;
     await rm(tmpFile, { force: true });
+  }
+});
+
+test("replacing, rejecting, or deleting members cleans up unreferenced old photos from Redis", async () => {
+  const oldId = "11111111-1111-4111-8111-111111111111";
+  const newId = "22222222-2222-4222-8222-222222222222";
+  const sharedId = "33333333-3333-4333-8333-333333333333";
+  const rejectedId = "44444444-4444-4444-8444-444444444444";
+
+  assert.equal(extractRedisPhotoId(`/api/uploads/${oldId}`), oldId);
+  assert.equal(extractRedisPhotoId("/api/uploads/../secret"), null);
+  assert.equal(extractRedisPhotoId("https://example.com/a.jpg"), null);
+  assert.equal(extractLocalUploadFilename(`/uploads/${oldId}.jpg`), `${oldId}.jpg`);
+  assert.equal(extractLocalUploadFilename("/uploads/../x.jpg"), null);
+
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const prevVercel = process.env.VERCEL;
+  const origFetch = globalThis.fetch;
+  const globalStore = globalThis as unknown as { __mekalaMemoryStore?: unknown };
+  const prevMemoryStore = globalStore.__mekalaMemoryStore;
+
+  const kv = new Map<string, string>();
+  process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "mock-token";
+  process.env.VERCEL = "1";
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/get/")) {
+      const key = decodeURIComponent(url.split("/get/")[1]);
+      return new Response(JSON.stringify({ result: kv.get(key) ?? null }), { status: 200 });
+    }
+    if (url.includes("/set/")) {
+      const key = decodeURIComponent(url.split("/set/")[1]);
+      kv.set(key, String(init?.body ?? ""));
+      return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
+    }
+    if (url.includes("/del/")) {
+      const key = decodeURIComponent(url.split("/del/")[1]);
+      const existed = kv.delete(key) ? 1 : 0;
+      return new Response(JSON.stringify({ result: existed }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const dummyImg = JSON.stringify({ contentType: "image/jpeg", data: "AAAA" });
+    kv.set(`mekala:photo:${oldId}`, dummyImg);
+    kv.set(`mekala:photo:${newId}`, dummyImg);
+    kv.set(`mekala:photo:${sharedId}`, dummyImg);
+    kv.set(`mekala:photo:${rejectedId}`, dummyImg);
+
+    const ts = "2026-01-01T00:00:00.000Z";
+    const mkPerson = (id: string, name: string, photoUrl: string | null) => ({
+      id,
+      firstName: name,
+      lastName: "Mekala",
+      displayName: name,
+      alternateName: null,
+      gender: "MALE" as const,
+      birthYear: null,
+      birthDate: null,
+      deathYear: null,
+      deathDate: null,
+      isLiving: true,
+      photoUrl,
+      location: null,
+      occupation: null,
+      bio: null,
+      isRootAncestor: false,
+      rootOrder: null,
+      generationOverride: null,
+      branchLabel: null,
+      normalizedKey: name.toLowerCase(),
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    const mkReq = (
+      id: string,
+      requestType: "EDIT_PERSON" | "BATCH_UPDATE",
+      proposedData: Record<string, unknown>
+    ) => ({
+      id,
+      requestType,
+      status: "PENDING" as const,
+      submitterName: "Tester",
+      submitterEmail: null,
+      submitterRelation: null,
+      submitterNote: null,
+      targetPersonId: null,
+      targetRelationshipId: null,
+      affectedBranch: "Test",
+      baseSnapshot: null,
+      proposedData,
+      diffSummary: [],
+      duplicateWarnings: null,
+      approveTokenHash: null,
+      rejectTokenHash: null,
+      tokenExpiresAt: null,
+      tokenUsedAt: null,
+      emailStatus: "NOT_CONFIGURED" as const,
+      emailError: null,
+      emailSentAt: null,
+      reviewedAt: null,
+      reviewedById: null,
+      reviewedByEmail: null,
+      reviewChannel: null,
+      reviewerNote: null,
+      appliedEntityId: null,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+
+    kv.set(
+      "mekala:family-tree:v3",
+      JSON.stringify({
+        version: 2,
+        appliedMigrations: ["balappa-diwakar-family-v1", "order-srujan-before-pruthvi-v2"],
+        adminUsers: [],
+        people: [
+          mkPerson("p1", "Member One", `/api/uploads/${oldId}`),
+          mkPerson("p2", "Member Two", `/api/uploads/${sharedId}`),
+          mkPerson("p3", "Member Three", `/api/uploads/${sharedId}`),
+        ],
+        relationships: [],
+        pendingChanges: [
+          mkReq("req-replace", "BATCH_UPDATE", {
+            operations: [
+              {
+                kind: "EDIT_PERSON",
+                personId: "p1",
+                updates: { photoUrl: `/api/uploads/${newId}` },
+              },
+            ],
+          }),
+          mkReq("req-delete-shared", "BATCH_UPDATE", {
+            operations: [{ kind: "DELETE_PERSON", personId: "p2" }],
+          }),
+          mkReq("req-reject-upload", "EDIT_PERSON", {
+            personId: "p1",
+            updates: { photoUrl: `/api/uploads/${rejectedId}` },
+          }),
+        ],
+        auditLogs: [],
+      })
+    );
+
+    // 1. Replacing p1's photo deletes oldId from Redis, keeps newId
+    const r1 = await processPendingDecision({
+      pendingChangeId: "req-replace",
+      decision: "APPROVE",
+      actorEmail: "admin@example.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(kv.has(`mekala:photo:${oldId}`), false, "Replaced old photo must be deleted");
+    assert.equal(kv.has(`mekala:photo:${newId}`), true, "New active photo must remain");
+
+    // 2. Deleting p2 keeps sharedId because p3 still uses it
+    const r2 = await processPendingDecision({
+      pendingChangeId: "req-delete-shared",
+      decision: "APPROVE",
+      actorEmail: "admin@example.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(r2.ok, true);
+    assert.equal(kv.has(`mekala:photo:${sharedId}`), true, "Shared photo still in use must remain");
+
+    // 3. Rejecting req-reject-upload deletes rejectedId from Redis
+    const r3 = await processPendingDecision({
+      pendingChangeId: "req-reject-upload",
+      decision: "REJECT",
+      actorEmail: "admin@example.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(r3.ok, true);
+    assert.equal(kv.has(`mekala:photo:${rejectedId}`), false, "Rejected uploaded photo must be deleted");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevMemoryStore === undefined) delete globalStore.__mekalaMemoryStore;
+    else globalStore.__mekalaMemoryStore = prevMemoryStore;
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
   }
 });

@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import os from "os";
 import path from "path";
-import { mkdir, readFile, rename, writeFile } from "fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "fs/promises";
 import bcrypt from "bcryptjs";
 import type {
   AuditActionValue,
@@ -213,6 +213,72 @@ async function redisSetRaw(key: string, value: string): Promise<void> {
   const data = (await res.json().catch(() => null)) as { error?: string } | null;
   if (data?.error) {
     throw new Error(`Redis SET error: ${data.error}`);
+  }
+}
+
+async function redisDelRaw(key: string): Promise<void> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return;
+  const res = await fetch(`${cfg.url}/del/${encodeURIComponent(key)}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Redis DEL failed (${res.status})`);
+  }
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (data?.error) {
+    throw new Error(`Redis DEL error: ${data.error}`);
+  }
+}
+
+export function extractRedisPhotoId(photoUrl: string | null | undefined): string | null {
+  if (!photoUrl || typeof photoUrl !== "string") return null;
+  const prefix = "/api/uploads/";
+  if (!photoUrl.startsWith(prefix)) return null;
+  const id = photoUrl.slice(prefix.length).split(/[?#]/)[0];
+  return isValidPhotoId(id) ? id : null;
+}
+
+export function extractLocalUploadFilename(photoUrl: string | null | undefined): string | null {
+  if (!photoUrl || typeof photoUrl !== "string") return null;
+  const prefix = "/uploads/";
+  if (!photoUrl.startsWith(prefix)) return null;
+  const name = photoUrl.slice(prefix.length).split(/[?#]/)[0];
+  if (!name || name.includes("..") || name.includes("/") || name.includes("\\")) return null;
+  if (!/^[0-9a-f-]{36}\.(jpg|png|webp|gif)$/i.test(name)) return null;
+  return name;
+}
+
+export async function deleteUploadedPhotoFromRedis(id: string): Promise<void> {
+  if (!isValidPhotoId(id)) return;
+  await redisDelRaw(`${REDIS_PHOTO_KEY_PREFIX}${id}`);
+}
+
+export async function deleteStoredPhoto(photoUrl: string | null | undefined): Promise<boolean> {
+  if (!photoUrl) return false;
+  try {
+    const redisId = extractRedisPhotoId(photoUrl);
+    if (redisId) {
+      if (!isRedisConfigured()) return false;
+      await deleteUploadedPhotoFromRedis(redisId);
+      return true;
+    }
+    const localName = extractLocalUploadFilename(photoUrl);
+    if (localName && !isVercelRuntime()) {
+      const fullPath = path.join(process.cwd(), "public", "uploads", localName);
+      await unlink(fullPath).catch((err: NodeJS.ErrnoException) => {
+        if (err?.code !== "ENOENT") throw err;
+      });
+      return true;
+    }
+    return false;
+  } catch (err) {
+    console.warn(`Failed to delete old photo (${photoUrl}):`, err);
+    return false;
   }
 }
 

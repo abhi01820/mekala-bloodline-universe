@@ -1,8 +1,11 @@
 import {
   createId,
+  deleteStoredPhoto,
   mutateStore,
   stripPersonRecord,
   stripRelationshipRecord,
+  type FamilyTreeStore,
+  type PendingChangeRecord,
   type PersonRecord,
   type RelationshipRecord,
 } from "./store";
@@ -35,20 +38,63 @@ export interface DecisionResult {
   summary?: string;
 }
 
+function collectProposedPhotoUrls(request: PendingChangeRecord): string[] {
+  const urls: string[] = [];
+  if (request.requestType === "ADD_PERSON") {
+    const p = request.proposedData as unknown as AddPersonPayload;
+    if (p?.person?.photoUrl) urls.push(p.person.photoUrl);
+  } else if (request.requestType === "EDIT_PERSON") {
+    const p = request.proposedData as unknown as EditPersonPayload;
+    if (p?.updates?.photoUrl) urls.push(p.updates.photoUrl);
+  } else if (request.requestType === "BATCH_UPDATE") {
+    const p = request.proposedData as unknown as BatchUpdatePayload;
+    for (const op of p?.operations ?? []) {
+      if (op.kind === "ADD_PERSON" && op.person.photoUrl) {
+        urls.push(op.person.photoUrl);
+      } else if (op.kind === "EDIT_PERSON" && op.updates.photoUrl) {
+        urls.push(op.updates.photoUrl);
+      }
+    }
+  }
+  return urls;
+}
+
+function collectReferencedPhotoUrls(store: FamilyTreeStore): Set<string> {
+  const refs = new Set<string>();
+  for (const person of store.people) {
+    if (person.photoUrl) refs.add(person.photoUrl);
+  }
+  for (const req of store.pendingChanges) {
+    if (req.status !== "PENDING") continue;
+    for (const url of collectProposedPhotoUrls(req)) {
+      refs.add(url);
+    }
+  }
+  return refs;
+}
+
 /**
  * Atomically approves or rejects a pending request under the serialized store mutex.
  * Guarantees idempotency (cannot approve/reject twice) and preserves concurrent edits
  * by patching only fields changed relative to `baseSnapshot`.
+ * After saving, deletes replaced/rejected/deleted uploaded photos that are no longer
+ * referenced by any live member or pending request.
  */
 export async function processPendingDecision(input: DecisionInput): Promise<DecisionResult> {
   try {
-    return await mutateStore<DecisionResult>((store) => {
+    const { result, photosToDelete } = await mutateStore<{
+      result: DecisionResult;
+      photosToDelete: string[];
+    }>((store) => {
       const request = store.pendingChanges.find((c) => c.id === input.pendingChangeId);
 
       if (!request) {
         return {
           save: false,
-          result: { ok: false, status: 404, error: "Pending request not found." },
+          result: {
+            result: { ok: false, status: 404, error: "Pending request not found." },
+            photosToDelete: [],
+          },
         };
       }
 
@@ -56,9 +102,12 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         return {
           save: false,
           result: {
-            ok: false,
-            status: 409,
-            error: `This request was already ${request.status.toLowerCase()} on ${request.reviewedAt ?? "a previous visit"}.`,
+            result: {
+              ok: false,
+              status: 409,
+              error: `This request was already ${request.status.toLowerCase()} on ${request.reviewedAt ?? "a previous visit"}.`,
+            },
+            photosToDelete: [],
           },
         };
       }
@@ -66,6 +115,8 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
       const now = new Date().toISOString();
 
       if (input.decision === "REJECT") {
+        const candidatePhotos = collectProposedPhotoUrls(request);
+
         request.status = "REJECTED";
         request.reviewedAt = now;
         request.reviewedById = input.adminUserId ?? null;
@@ -97,9 +148,17 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
           createdAt: now,
         });
 
+        const referenced = collectReferencedPhotoUrls(store);
+        const unreferenced = Array.from(new Set(candidatePhotos)).filter(
+          (url) => !referenced.has(url)
+        );
+
         return {
           save: true,
-          result: { ok: true, status: 200, decision: "REJECTED", summary },
+          result: {
+            result: { ok: true, status: 200, decision: "REJECTED", summary },
+            photosToDelete: unreferenced,
+          },
         };
       }
 
@@ -111,6 +170,15 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
       let afterSnapshot: Record<string, unknown> | null = null;
       let beforeSnapshot: Record<string, unknown> | null = request.baseSnapshot ?? null;
       let summary = "";
+
+      const candidateOldPhotos = new Set<string>();
+      const abort = (status: number, error: string) => ({
+        save: false,
+        result: {
+          result: { ok: false, status, error },
+          photosToDelete: [] as string[],
+        },
+      });
 
       const stagedPeople: PersonRecord[] = [];
       const stagedRelationships: RelationshipRecord[] = [];
@@ -152,14 +220,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
           const conn = proposed.connection;
           const anchor = store.people.find((x) => x.id === conn.relatedPersonId);
           if (!anchor) {
-            return {
-              save: false,
-              result: {
-                ok: false,
-                status: 409,
-                error: "The linked family member no longer exists on the live tree.",
-              },
-            };
+            return abort(409, "The linked family member no longer exists on the live tree.");
           }
 
           const allPeopleWithNew = [...livePeople, stripPersonRecord(created)];
@@ -195,7 +256,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
 
           if (conn.relationRole === "CHILD") {
             const err1 = checkAndStageRel("PARENT_CHILD", anchor.id, created.id, null, conn.notes);
-            if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+            if (err1) return abort(409, err1);
             if (conn.secondaryParentId && conn.secondaryParentId !== anchor.id) {
               const err2 = checkAndStageRel(
                 "PARENT_CHILD",
@@ -204,11 +265,11 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
                 null,
                 conn.notes
               );
-              if (err2) return { save: false, result: { ok: false, status: 409, error: err2 } };
+              if (err2) return abort(409, err2);
             }
           } else if (conn.relationRole === "PARENT") {
             const err1 = checkAndStageRel("PARENT_CHILD", created.id, anchor.id, null, conn.notes);
-            if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+            if (err1) return abort(409, err1);
           } else if (conn.relationRole === "SPOUSE") {
             const err1 = checkAndStageRel(
               "SPOUSE",
@@ -217,16 +278,16 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
               conn.marriageYear,
               conn.notes
             );
-            if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+            if (err1) return abort(409, err1);
           } else if (conn.relationRole === "SIBLING") {
             const err1 = checkAndStageRel("SIBLING", anchor.id, created.id, null, conn.notes);
-            if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+            if (err1) return abort(409, err1);
             const anchorParents = liveRelationships
               .filter((r) => r.type === "PARENT_CHILD" && r.toPersonId === anchor.id)
               .map((r) => r.fromPersonId);
             for (const pid of anchorParents) {
               const errP = checkAndStageRel("PARENT_CHILD", pid, created.id, null, conn.notes);
-              if (errP) return { save: false, result: { ok: false, status: 409, error: errP } };
+              if (errP) return abort(409, errP);
             }
           }
         }
@@ -239,10 +300,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         const proposed = request.proposedData as unknown as EditPersonPayload;
         const current = store.people.find((p) => p.id === proposed.personId);
         if (!current) {
-          return {
-            save: false,
-            result: { ok: false, status: 409, error: "The target family member no longer exists." },
-          };
+          return abort(409, "The target family member no longer exists.");
         }
 
         beforeSnapshot = { ...current } as unknown as Record<string, unknown>;
@@ -292,14 +350,11 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         const nextBirth = "birthYear" in patch ? (patch.birthYear ?? null) : current.birthYear;
         const nextDeath = "deathYear" in patch ? (patch.deathYear ?? null) : current.deathYear;
         if (nextBirth != null && nextDeath != null && nextDeath < nextBirth) {
-          return {
-            save: false,
-            result: {
-              ok: false,
-              status: 409,
-              error: "Updated death year cannot be earlier than birth year.",
-            },
-          };
+          return abort(409, "Updated death year cannot be earlier than birth year.");
+        }
+
+        if ("photoUrl" in patch && current.photoUrl && patch.photoUrl !== current.photoUrl) {
+          candidateOldPhotos.add(current.photoUrl);
         }
 
         Object.assign(current, patch, { updatedAt: now });
@@ -310,10 +365,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         const proposed = request.proposedData as unknown as RelationshipChangePayload;
         const check = validateRelationshipIntegrity(proposed, livePeople, liveRelationships);
         if (!check.valid) {
-          return {
-            save: false,
-            result: { ok: false, status: 409, error: check.error },
-          };
+          return abort(409, check.error || "Invalid relationship.");
         }
         const [fromPersonId, toPersonId] =
           proposed.type === "PARENT_CHILD"
@@ -342,10 +394,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         };
         const current = store.relationships.find((r) => r.id === proposed.relationshipId);
         if (!current) {
-          return {
-            save: false,
-            result: { ok: false, status: 409, error: "This relationship no longer exists." },
-          };
+          return abort(409, "This relationship no longer exists.");
         }
         beforeSnapshot = { ...current } as unknown as Record<string, unknown>;
         if (proposed.marriageYear !== undefined) current.marriageYear = proposed.marriageYear;
@@ -358,10 +407,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         const proposed = request.proposedData as unknown as RemoveRelationshipPayload;
         const idx = store.relationships.findIndex((r) => r.id === proposed.relationshipId);
         if (idx === -1) {
-          return {
-            save: false,
-            result: { ok: false, status: 409, error: "This relationship was already removed." },
-          };
+          return abort(409, "This relationship was already removed.");
         }
         const [removed] = store.relationships.splice(idx, 1);
         beforeSnapshot = { ...removed } as unknown as Record<string, unknown>;
@@ -448,29 +494,29 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
               const anchorId = resolveId(op.connection.relatedPersonId);
               if (op.connection.relationRole === "CHILD") {
                 const err1 = pushRel("PARENT_CHILD", anchorId, realId);
-                if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+                if (err1) return abort(409, err1);
                 if (op.connection.secondaryParentId) {
                   const secId = resolveId(op.connection.secondaryParentId);
                   if (secId !== anchorId) {
                     const err2 = pushRel("PARENT_CHILD", secId, realId);
-                    if (err2) return { save: false, result: { ok: false, status: 409, error: err2 } };
+                    if (err2) return abort(409, err2);
                   }
                 }
               } else if (op.connection.relationRole === "PARENT") {
                 const err1 = pushRel("PARENT_CHILD", realId, anchorId);
-                if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+                if (err1) return abort(409, err1);
               } else if (op.connection.relationRole === "SPOUSE") {
                 const err1 = pushRel("SPOUSE", anchorId, realId);
-                if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+                if (err1) return abort(409, err1);
               } else if (op.connection.relationRole === "SIBLING") {
                 const err1 = pushRel("SIBLING", anchorId, realId);
-                if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+                if (err1) return abort(409, err1);
                 const anchorParents = allRels
                   .filter((r) => r.type === "PARENT_CHILD" && r.toPersonId === anchorId)
                   .map((r) => r.fromPersonId);
                 for (const pid of anchorParents) {
                   const errP = pushRel("PARENT_CHILD", pid, realId);
-                  if (errP) return { save: false, result: { ok: false, status: 409, error: errP } };
+                  if (errP) return abort(409, errP);
                 }
               }
             }
@@ -480,16 +526,19 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
               newPeopleRecords.find((x) => x.id === realId) ??
               store.people.find((x) => x.id === realId);
             if (!target) {
-              return {
-                save: false,
-                result: { ok: false, status: 409, error: "Edited family member no longer exists." },
-              };
+              return abort(409, "Edited family member no longer exists.");
             }
             const patch: Partial<PersonRecord> = { ...(editedPeople.get(realId) ?? {}) };
+            const prevPhoto = "photoUrl" in patch ? patch.photoUrl : target.photoUrl;
             if (op.updates.firstName !== undefined) patch.firstName = op.updates.firstName;
             if (op.updates.lastName !== undefined) patch.lastName = op.updates.lastName;
             if (op.updates.gender !== undefined) patch.gender = op.updates.gender;
-            if (op.updates.photoUrl !== undefined) patch.photoUrl = op.updates.photoUrl;
+            if (op.updates.photoUrl !== undefined) {
+              if (prevPhoto && op.updates.photoUrl !== prevPhoto) {
+                candidateOldPhotos.add(prevPhoto);
+              }
+              patch.photoUrl = op.updates.photoUrl;
+            }
             if (op.updates.displayName !== undefined) {
               patch.displayName = op.updates.displayName;
               patch.normalizedKey = makeNormalizedKey(op.updates.displayName);
@@ -506,14 +555,11 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
             if (dtoTarget) Object.assign(dtoTarget, patch);
           } else if (op.kind === "ADD_RELATIONSHIP") {
             const err1 = pushRel(op.type, op.fromPersonId, op.toPersonId);
-            if (err1) return { save: false, result: { ok: false, status: 409, error: err1 } };
+            if (err1) return abort(409, err1);
           } else if (op.kind === "REMOVE_RELATIONSHIP") {
             const rIdx = allRels.findIndex((r) => r.id === op.relationshipId);
             if (rIdx === -1) {
-              return {
-                save: false,
-                result: { ok: false, status: 409, error: "A relationship in this batch was already removed." },
-              };
+              return abort(409, "A relationship in this batch was already removed.");
             }
             allRels.splice(rIdx, 1);
             removedRelIds.add(op.relationshipId);
@@ -523,25 +569,14 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
               newPeopleRecords.find((x) => x.id === realId) ??
               store.people.find((x) => x.id === realId);
             if (!target) {
-              return {
-                save: false,
-                result: {
-                  ok: false,
-                  status: 409,
-                  error: "A family member to delete no longer exists.",
-                },
-              };
+              return abort(409, "A family member to delete no longer exists.");
             }
             if (target.isRootAncestor) {
-              return {
-                save: false,
-                result: {
-                  ok: false,
-                  status: 409,
-                  error: "Root ancestors (Lachamaiah & Shivamma) cannot be deleted.",
-                },
-              };
+              return abort(409, "Root ancestors (Lachamaiah & Shivamma) cannot be deleted.");
             }
+            if (target.photoUrl) candidateOldPhotos.add(target.photoUrl);
+            const pendingPatch = editedPeople.get(realId);
+            if (pendingPatch?.photoUrl) candidateOldPhotos.add(pendingPatch.photoUrl);
             deletedPersonIds.add(realId);
             const pIdx = allPeople.findIndex((x) => x.id === realId);
             if (pIdx !== -1) allPeople.splice(pIdx, 1);
@@ -554,6 +589,11 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
             }
             appliedEntityId = realId;
           }
+        }
+
+        // Also queue any uploaded photo in this batch that did not survive (e.g. replaced twice or draft deleted)
+        for (const proposedUrl of collectProposedPhotoUrls(request)) {
+          candidateOldPhotos.add(proposedUrl);
         }
 
         // Commit all staged changes atomically
@@ -615,11 +655,25 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         createdAt: now,
       });
 
+      const referencedAfter = collectReferencedPhotoUrls(store);
+      const unreferencedOldPhotos = Array.from(candidateOldPhotos).filter(
+        (url) => !referencedAfter.has(url)
+      );
+
       return {
         save: true,
-        result: { ok: true, status: 200, decision: "APPROVED", appliedEntityId, summary },
+        result: {
+          result: { ok: true, status: 200, decision: "APPROVED", appliedEntityId, summary },
+          photosToDelete: unreferencedOldPhotos,
+        },
       };
     });
+
+    if (photosToDelete.length > 0) {
+      await Promise.all(photosToDelete.map((url) => deleteStoredPhoto(url)));
+    }
+
+    return result;
   } catch (error) {
     console.error("Error processing pending decision:", error);
     return { ok: false, status: 500, error: "Internal error while applying this change." };
