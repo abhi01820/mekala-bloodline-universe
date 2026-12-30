@@ -300,10 +300,50 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     const init = await readStore();
     assert.ok(init.people.some((p) => p.id === "gen1-lachamaiah" && p.isRootAncestor));
     assert.ok(init.people.some((p) => p.id === "gen1-shivamma" && p.isRootAncestor));
-    assert.equal(init.people.length, 58);
+    assert.equal(init.people.length, 67);
     const treeCheck = buildTreeResponse(init.people, init.relationships);
     assert.equal(treeCheck.stats.maxGeneration, 5);
     assert.equal(treeCheck.rootFocus.x, 0);
+    const srujanNode = treeCheck.nodes.find((n) => n.id === "gen5-srujan-raj")!;
+    const pruthviNode = treeCheck.nodes.find((n) => n.id === "gen5-pruthvi-raj")!;
+    assert.ok(
+      srujanNode.position.x < pruthviNode.position.x,
+      "Srujan Raj should appear to the left of Pruthvi Raj"
+    );
+
+    // Balappa branch order, generations, and zero overlaps across entire tree
+    const diwakarNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-diwakar")!;
+    const varammaNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-varamma")!;
+    const sulochanaBNode = treeCheck.nodes.find((n) => n.id === "gen3-balappa-sulochana")!;
+    const kiritiNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-kiriti")!;
+    const keerthiNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-keerthi")!;
+    const pinkyBNode = treeCheck.nodes.find((n) => n.id === "gen4-balappa-pinky")!;
+    assert.ok(diwakarNode && varammaNode && sulochanaBNode && kiritiNode && keerthiNode && pinkyBNode);
+    assert.ok(diwakarNode.position.x < varammaNode.position.x, "Diwakar should appear before Varamma");
+    assert.ok(kiritiNode.position.x < keerthiNode.position.x, "Kiriti should appear before Keerthi");
+    assert.ok(keerthiNode.position.x < pinkyBNode.position.x, "Keerthi should appear before Pinky");
+    assert.equal((diwakarNode.data as { generation: number }).generation, 3);
+    assert.equal((kiritiNode.data as { generation: number }).generation, 4);
+    assert.equal(init.people.find((p) => p.id === "gen3-balappa-diwakar")?.lastName, "Mekala");
+    assert.equal(init.people.find((p) => p.id === "gen3-balappa-sulochana")?.lastName, "Mekala");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-kiriti")?.lastName, "");
+
+    const allPersonNodes = treeCheck.nodes.filter((n) => n.type === "personNode");
+    for (let i = 0; i < allPersonNodes.length; i++) {
+      for (let j = i + 1; j < allPersonNodes.length; j++) {
+        const a = allPersonNodes[i];
+        const b = allPersonNodes[j];
+        const ad = a.data as { cardWidth: number; cardHeight: number };
+        const bd = b.data as { cardWidth: number; cardHeight: number };
+        const ox =
+          Math.min(a.position.x + ad.cardWidth, b.position.x + bd.cardWidth) -
+          Math.max(a.position.x, b.position.x);
+        const oy =
+          Math.min(a.position.y + ad.cardHeight, b.position.y + bd.cardHeight) -
+          Math.max(a.position.y, b.position.y);
+        assert.ok(!(ox > 0 && oy > 0), `Overlap between ${a.id} and ${b.id}`);
+      }
+    }
     const initialCount = init.people.length;
 
     // Stage two concurrent edit requests on the same person modifying DIFFERENT fields
@@ -781,6 +821,8 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
   const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
   const prevVercel = process.env.VERCEL;
   const origFetch = globalThis.fetch;
+  const globalStore = globalThis as unknown as { __mekalaMemoryStore?: unknown };
+  const prevMemoryStore = globalStore.__mekalaMemoryStore;
 
   const kv = new Map<string, string>();
   process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
@@ -836,6 +878,133 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
     assert.equal(direct?.contentType, "image/png");
     assert.deepEqual(direct?.buffer, pngBytes);
 
+    // Existing Redis store with rootOrder: null keeps photoUrl and orders Srujan Raj before Pruthvi Raj
+    kv.set(
+      "mekala:family-tree:v3",
+      JSON.stringify({
+        version: 2,
+        adminUsers: [],
+        people: [
+          {
+            id: "gen5-pruthvi-raj",
+            firstName: "Pruthvi Raj",
+            lastName: "Gudise",
+            displayName: "Pruthvi Raj",
+            alternateName: null,
+            gender: "MALE",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: "/api/uploads/123e4567-e89b-12d3-a456-426614174000",
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: null,
+            generationOverride: null,
+            branchLabel: "Johnwesely Family",
+            normalizedKey: "pruthvi raj",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            id: "gen5-srujan-raj",
+            firstName: "Srujan Raj",
+            lastName: "Gudise",
+            displayName: "Srujan Raj",
+            alternateName: null,
+            gender: "MALE",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: true,
+            photoUrl: "/api/uploads/223e4567-e89b-12d3-a456-426614174000",
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: null,
+            generationOverride: null,
+            branchLabel: "Johnwesely Family",
+            normalizedKey: "srujan raj",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        relationships: [],
+        pendingChanges: [],
+        auditLogs: [],
+      })
+    );
+    const loadedOrderStore = await readStore();
+    const srujanLoaded = loadedOrderStore.people.find((p) => p.id === "gen5-srujan-raj")!;
+    const pruthviLoaded = loadedOrderStore.people.find((p) => p.id === "gen5-pruthvi-raj")!;
+    assert.equal(srujanLoaded.rootOrder, 1);
+    assert.equal(pruthviLoaded.rootOrder, 2);
+    assert.equal(
+      srujanLoaded.photoUrl,
+      "/api/uploads/223e4567-e89b-12d3-a456-426614174000"
+    );
+    assert.equal(
+      pruthviLoaded.photoUrl,
+      "/api/uploads/123e4567-e89b-12d3-a456-426614174000"
+    );
+
+    // Existing Redis store gets non-destructive Balappa addition once and keeps photos/deletions
+    kv.set(
+      "mekala:family-tree:v3",
+      JSON.stringify({
+        version: 2,
+        adminUsers: [],
+        people: [
+          {
+            id: "gen2-balappa",
+            firstName: "Balappa",
+            lastName: "Mekala",
+            displayName: "Balappa",
+            alternateName: null,
+            gender: "MALE",
+            birthYear: null,
+            birthDate: null,
+            deathYear: null,
+            deathDate: null,
+            isLiving: false,
+            photoUrl: null,
+            location: null,
+            occupation: null,
+            bio: null,
+            isRootAncestor: false,
+            rootOrder: 3,
+            generationOverride: null,
+            branchLabel: "Balappa Branch",
+            normalizedKey: "balappa",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        relationships: [],
+        pendingChanges: [],
+        auditLogs: [],
+      })
+    );
+    const migratedStore = await readStore();
+    assert.ok(migratedStore.people.some((p) => p.id === "gen3-balappa-diwakar"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen3-balappa-varamma"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen4-balappa-pinky-husband"));
+    assert.ok(migratedStore.appliedMigrations?.includes("balappa-diwakar-family-v1"));
+
+    // Deleting a newly migrated member stays deleted on subsequent reads (never resurrected)
+    migratedStore.people = migratedStore.people.filter((p) => p.id !== "gen4-balappa-pinky-husband");
+    kv.set("mekala:family-tree:v3", JSON.stringify(migratedStore));
+    const afterUserDelete = await readStore();
+    assert.equal(
+      afterUserDelete.people.some((p) => p.id === "gen4-balappa-pinky-husband"),
+      false
+    );
+
     // Corrupted Redis tree JSON throws instead of silently overwriting
     kv.set("mekala:family-tree:v3", JSON.stringify({ broken: true }));
     await assert.rejects(() => readStore(), /invalid format/i);
@@ -855,6 +1024,8 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
     );
   } finally {
     globalThis.fetch = origFetch;
+    if (prevMemoryStore === undefined) delete globalStore.__mekalaMemoryStore;
+    else globalStore.__mekalaMemoryStore = prevMemoryStore;
     if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
     else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
     if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;

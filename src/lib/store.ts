@@ -90,6 +90,7 @@ export interface AuditLogRecord {
 
 export interface FamilyTreeStore {
   version: number;
+  appliedMigrations?: string[];
   adminUsers: AdminUserRecord[];
   people: PersonRecord[];
   relationships: RelationshipRecord[];
@@ -456,6 +457,13 @@ export function buildMekalaFamilySeed(): {
   addSpouse("rel-ramappa-sathyamma", ramappa, sathyammaG2);
 
   // =========================================================
+  // BALAPPA BRANCH — DIWAKAR & VARAMMA
+  // =========================================================
+  const balappaBranch = buildBalappaFamilyAddition();
+  people.push(...balappaBranch.people);
+  relationships.push(...balappaBranch.relationships);
+
+  // =========================================================
   // GENERATION 3 — CHILDREN OF RAMAPPA & SATHYAMMA (7)
   // =========================================================
   const joseph = addPerson("gen3-joseph", "Joseph", "UNKNOWN", {
@@ -547,8 +555,22 @@ export function buildMekalaFamilySeed(): {
   });
   addParents(sathyammaG4, johnwesely, sunandhamma);
   addSpouse("rel-sathyamma-narsimlu", sathyammaG4, narsimlu);
-  addParents(addPerson("gen5-srujan-raj", "Srujan Raj", "UNKNOWN", { branchLabel: "Johnwesely Family" }), sathyammaG4, narsimlu);
-  addParents(addPerson("gen5-pruthvi-raj", "Pruthvi Raj", "UNKNOWN", { branchLabel: "Johnwesely Family" }), sathyammaG4, narsimlu);
+  addParents(
+    addPerson("gen5-srujan-raj", "Srujan Raj", "UNKNOWN", {
+      rootOrder: 1,
+      branchLabel: "Johnwesely Family",
+    }),
+    sathyammaG4,
+    narsimlu
+  );
+  addParents(
+    addPerson("gen5-pruthvi-raj", "Pruthvi Raj", "UNKNOWN", {
+      rootOrder: 2,
+      branchLabel: "Johnwesely Family",
+    }),
+    sathyammaG4,
+    narsimlu
+  );
 
   // =========================================================
   // 2. PRAKASHAM FAMILY
@@ -763,6 +785,183 @@ export function buildMekalaFamilySeed(): {
   return { people, relationships };
 }
 
+const BALAPPA_DIWAKAR_MIGRATION_ID = "balappa-diwakar-family-v1";
+
+function buildBalappaFamilyAddition(): {
+  people: PersonRecord[];
+  relationships: RelationshipRecord[];
+} {
+  const people: PersonRecord[] = [
+    makeSeedPerson({
+      id: "gen3-balappa-diwakar",
+      firstName: "Diwakar",
+      lastName: "Mekala",
+      displayName: "Diwakar",
+      gender: "MALE",
+      isLiving: true,
+      rootOrder: 1,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen3-balappa-varamma",
+      firstName: "Varamma",
+      lastName: "Mekala",
+      displayName: "Varamma",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 2,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen3-balappa-sulochana",
+      firstName: "Sulochana",
+      lastName: "Mekala",
+      displayName: "Sulochana",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 3,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-kiriti",
+      firstName: "Kiriti",
+      lastName: "",
+      displayName: "Kiriti",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 1,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-kiriti-husband",
+      firstName: "Husband",
+      lastName: "",
+      displayName: "Husband",
+      gender: "MALE",
+      isLiving: true,
+      rootOrder: 2,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-keerthi",
+      firstName: "Keerthi",
+      lastName: "",
+      displayName: "Keerthi",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 3,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-keerthi-husband",
+      firstName: "Husband",
+      lastName: "",
+      displayName: "Husband",
+      gender: "MALE",
+      isLiving: true,
+      rootOrder: 4,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-pinky",
+      firstName: "Pinky",
+      lastName: "",
+      displayName: "Pinky",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 5,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen4-balappa-pinky-husband",
+      firstName: "Husband",
+      lastName: "",
+      displayName: "Husband",
+      gender: "MALE",
+      isLiving: true,
+      rootOrder: 6,
+      branchLabel: "Balappa Branch",
+    }),
+  ];
+
+  const relationships: RelationshipRecord[] = [
+    makeSeedRelationship(
+      "rel-pc-gen2-balappa-gen3-balappa-diwakar",
+      "PARENT_CHILD",
+      "gen2-balappa",
+      "gen3-balappa-diwakar"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen2-balappa-gen3-balappa-varamma",
+      "PARENT_CHILD",
+      "gen2-balappa",
+      "gen3-balappa-varamma"
+    ),
+    makeSeedRelationship(
+      "rel-balappa-diwakar-sulochana",
+      "SPOUSE",
+      "gen3-balappa-diwakar",
+      "gen3-balappa-sulochana"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-diwakar-gen4-balappa-kiriti",
+      "PARENT_CHILD",
+      "gen3-balappa-diwakar",
+      "gen4-balappa-kiriti"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-sulochana-gen4-balappa-kiriti",
+      "PARENT_CHILD",
+      "gen3-balappa-sulochana",
+      "gen4-balappa-kiriti"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-diwakar-gen4-balappa-keerthi",
+      "PARENT_CHILD",
+      "gen3-balappa-diwakar",
+      "gen4-balappa-keerthi"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-sulochana-gen4-balappa-keerthi",
+      "PARENT_CHILD",
+      "gen3-balappa-sulochana",
+      "gen4-balappa-keerthi"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-diwakar-gen4-balappa-pinky",
+      "PARENT_CHILD",
+      "gen3-balappa-diwakar",
+      "gen4-balappa-pinky"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen3-balappa-sulochana-gen4-balappa-pinky",
+      "PARENT_CHILD",
+      "gen3-balappa-sulochana",
+      "gen4-balappa-pinky"
+    ),
+    makeSeedRelationship(
+      "rel-balappa-kiriti-husband",
+      "SPOUSE",
+      "gen4-balappa-kiriti",
+      "gen4-balappa-kiriti-husband"
+    ),
+    makeSeedRelationship(
+      "rel-balappa-keerthi-husband",
+      "SPOUSE",
+      "gen4-balappa-keerthi",
+      "gen4-balappa-keerthi-husband"
+    ),
+    makeSeedRelationship(
+      "rel-balappa-pinky-husband",
+      "SPOUSE",
+      "gen4-balappa-pinky",
+      "gen4-balappa-pinky-husband"
+    ),
+  ];
+
+  return { people, relationships };
+}
+
 export async function createInitialStore(): Promise<FamilyTreeStore> {
   const adminEmail = (process.env.ADMIN_EMAIL || "mekalafamily000@gmail.com")
     .trim()
@@ -775,6 +974,7 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
 
   return {
     version: 2,
+    appliedMigrations: [BALAPPA_DIWAKAR_MIGRATION_ID],
     adminUsers: [
       {
         id: "admin-primary",
@@ -827,10 +1027,65 @@ async function writeStoreAtomic(filePath: string, store: FamilyTreeStore): Promi
   }
 }
 
+function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
+  let changed = false;
+
+  // Keep Srujan Raj before Pruthvi Raj without resetting existing Redis data/photos.
+  const srujan = store.people.find((p) => p.id === "gen5-srujan-raj");
+  const pruthvi = store.people.find((p) => p.id === "gen5-pruthvi-raj");
+  if (
+    srujan &&
+    pruthvi &&
+    srujan.rootOrder == null &&
+    pruthvi.rootOrder == null &&
+    srujan.birthYear == null &&
+    pruthvi.birthYear == null
+  ) {
+    srujan.rootOrder = 1;
+    pruthvi.rootOrder = 2;
+    changed = true;
+  }
+
+  // One-time non-destructive addition of Balappa -> Diwakar & Varamma, Diwakar + Sulochana -> Kiriti, Keerthi, Pinky & husbands.
+  // Recorded in appliedMigrations so any future edits/renames/deletes by the user are permanently preserved.
+  const migrations = store.appliedMigrations ?? [];
+  if (
+    !migrations.includes(BALAPPA_DIWAKAR_MIGRATION_ID) &&
+    store.people.some((p) => p.id === "gen2-balappa")
+  ) {
+    const addition = buildBalappaFamilyAddition();
+    const existingPeopleIds = new Set(store.people.map((p) => p.id));
+    for (const person of addition.people) {
+      if (!existingPeopleIds.has(person.id)) {
+        store.people.push(person);
+        existingPeopleIds.add(person.id);
+      }
+    }
+    const existingRelIds = new Set(store.relationships.map((r) => r.id));
+    for (const rel of addition.relationships) {
+      if (
+        !existingRelIds.has(rel.id) &&
+        existingPeopleIds.has(rel.fromPersonId) &&
+        existingPeopleIds.has(rel.toPersonId)
+      ) {
+        store.relationships.push(rel);
+        existingRelIds.add(rel.id);
+      }
+    }
+    store.appliedMigrations = [...migrations, BALAPPA_DIWAKAR_MIGRATION_ID];
+    changed = true;
+  }
+
+  return changed;
+}
+
 async function readOrInitStore(): Promise<FamilyTreeStore> {
   if (getRedisRestConfig()) {
     const existing = await readStoreFromRedis();
     if (existing) {
+      if (applyNonDestructiveMigrations(existing)) {
+        await writeStoreToRedis(existing);
+      }
       globalForLock.__mekalaMemoryStore = existing;
       return existing;
     }
@@ -845,6 +1100,9 @@ async function readOrInitStore(): Promise<FamilyTreeStore> {
     const raw = await readFile(filePath, "utf8");
     const parsed = JSON.parse(raw);
     if (isValidStoreShape(parsed)) {
+      if (applyNonDestructiveMigrations(parsed)) {
+        await writeStoreAtomic(filePath, parsed);
+      }
       globalForLock.__mekalaMemoryStore = parsed;
       return parsed;
     }
@@ -856,6 +1114,9 @@ async function readOrInitStore(): Promise<FamilyTreeStore> {
   }
 
   if (globalForLock.__mekalaMemoryStore) {
+    if (applyNonDestructiveMigrations(globalForLock.__mekalaMemoryStore)) {
+      await writeStoreAtomic(filePath, globalForLock.__mekalaMemoryStore);
+    }
     return globalForLock.__mekalaMemoryStore;
   }
 
