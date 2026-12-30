@@ -97,12 +97,16 @@ export interface FamilyTreeStore {
   auditLogs: AuditLogRecord[];
 }
 
+function isVercelRuntime(): boolean {
+  return Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
+
 function getStoreFilePath(): string {
   if (process.env.DATA_STORE_PATH) {
     return path.resolve(process.env.DATA_STORE_PATH);
   }
   // On Vercel, process.cwd() is read-only; use /tmp as an ephemeral fallback when no Redis/KV store is configured.
-  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  if (isVercelRuntime()) {
     return path.join(os.tmpdir(), "mekala-family-tree.json");
   }
   return path.join(process.cwd(), "data", "family-tree.json");
@@ -125,7 +129,122 @@ function getRedisRestConfig(): { url: string; token: string } | null {
   return { url, token };
 }
 
+export function isRedisConfigured(): boolean {
+  return getRedisRestConfig() !== null;
+}
+
+export interface StorageStatus {
+  mode: "redis" | "local-file" | "ephemeral-tmp";
+  persistent: boolean;
+  warning: string | null;
+}
+
+export function getStorageStatus(): StorageStatus {
+  if (isRedisConfigured()) {
+    return {
+      mode: "redis",
+      persistent: true,
+      warning: null,
+    };
+  }
+  if (isVercelRuntime()) {
+    const hasTcpRedis = Boolean(process.env.REDIS_URL?.trim());
+    return {
+      mode: "ephemeral-tmp",
+      persistent: false,
+      warning: hasTcpRedis
+        ? "Found REDIS_URL, but this app requires Upstash Redis REST credentials (UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN) in Vercel Environment Variables. Without them, approved changes and photos will disappear after restarts."
+        : "No persistent storage is connected on Vercel (UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN missing). Approved changes only stay in temporary server memory and disappear after cold starts or redeploys, and photo uploads cannot be saved permanently. Connect Upstash Redis in Vercel → Storage and redeploy.",
+    };
+  }
+  return {
+    mode: "local-file",
+    persistent: true,
+    warning: null,
+  };
+}
+
 const REDIS_STORE_KEY = "mekala:family-tree:v3";
+const REDIS_PHOTO_KEY_PREFIX = "mekala:photo:";
+const PHOTO_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidPhotoId(id: string): boolean {
+  return PHOTO_ID_PATTERN.test(id);
+}
+
+interface StoredPhotoPayload {
+  contentType: string;
+  data: string; // base64
+}
+
+async function redisGetRaw(key: string): Promise<string | null> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return null;
+  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(key)}`, {
+    headers: { Authorization: `Bearer ${cfg.token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Redis GET failed (${res.status})`);
+  }
+  const data = (await res.json()) as { result?: string | null; error?: string };
+  if (data.error) {
+    throw new Error(`Redis GET error: ${data.error}`);
+  }
+  return typeof data.result === "string" ? data.result : null;
+}
+
+async function redisSetRaw(key: string, value: string): Promise<void> {
+  const cfg = getRedisRestConfig();
+  if (!cfg) return;
+  const res = await fetch(`${cfg.url}/set/${encodeURIComponent(key)}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "text/plain",
+    },
+    body: value,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Redis SET failed (${res.status})`);
+  }
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (data?.error) {
+    throw new Error(`Redis SET error: ${data.error}`);
+  }
+}
+
+export async function saveUploadedPhotoToRedis(
+  id: string,
+  contentType: string,
+  buffer: Buffer
+): Promise<void> {
+  if (!isValidPhotoId(id)) {
+    throw new Error("Invalid photo ID.");
+  }
+  const payload: StoredPhotoPayload = {
+    contentType,
+    data: buffer.toString("base64"),
+  };
+  await redisSetRaw(`${REDIS_PHOTO_KEY_PREFIX}${id}`, JSON.stringify(payload));
+}
+
+export async function getUploadedPhotoFromRedis(
+  id: string
+): Promise<{ contentType: string; buffer: Buffer } | null> {
+  if (!isValidPhotoId(id)) return null;
+  const raw = await redisGetRaw(`${REDIS_PHOTO_KEY_PREFIX}${id}`);
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as Partial<StoredPhotoPayload>;
+  if (typeof parsed.contentType !== "string" || typeof parsed.data !== "string") {
+    return null;
+  }
+  return {
+    contentType: parsed.contentType,
+    buffer: Buffer.from(parsed.data, "base64"),
+  };
+}
 
 function isValidStoreShape(parsed: unknown): parsed is FamilyTreeStore {
   if (!parsed || typeof parsed !== "object") return false;
@@ -140,35 +259,17 @@ function isValidStoreShape(parsed: unknown): parsed is FamilyTreeStore {
 }
 
 async function readStoreFromRedis(): Promise<FamilyTreeStore | null> {
-  const cfg = getRedisRestConfig();
-  if (!cfg) return null;
-  const res = await fetch(`${cfg.url}/get/${encodeURIComponent(REDIS_STORE_KEY)}`, {
-    headers: { Authorization: `Bearer ${cfg.token}` },
-    cache: "no-store",
-  });
-  if (!res.ok) {
-    throw new Error(`Redis GET failed (${res.status})`);
+  const raw = await redisGetRaw(REDIS_STORE_KEY);
+  if (raw === null) return null;
+  const parsed = JSON.parse(raw);
+  if (!isValidStoreShape(parsed)) {
+    throw new Error("Stored Redis family tree data has an invalid format.");
   }
-  const data = (await res.json()) as { result?: string | null };
-  if (!data.result) return null;
-  const parsed = JSON.parse(data.result);
-  return isValidStoreShape(parsed) ? parsed : null;
+  return parsed;
 }
 
 async function writeStoreToRedis(store: FamilyTreeStore): Promise<void> {
-  const cfg = getRedisRestConfig();
-  if (!cfg) return;
-  const res = await fetch(`${cfg.url}/set/${encodeURIComponent(REDIS_STORE_KEY)}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${cfg.token}`,
-      "Content-Type": "text/plain",
-    },
-    body: JSON.stringify(store),
-  });
-  if (!res.ok) {
-    throw new Error(`Redis SET failed (${res.status})`);
-  }
+  await redisSetRaw(REDIS_STORE_KEY, JSON.stringify(store));
 }
 
 function nowIso(): string {

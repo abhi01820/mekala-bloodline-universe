@@ -15,7 +15,17 @@ import {
 import { buildTreeResponse, computeGenerations, getPersonCardDimensions } from "../src/lib/tree";
 import { formatPersonFullName, getInitials, getPersonNameParts } from "../src/lib/utils";
 import { buildApprovalEmailContent } from "../src/lib/email";
-import { createId, mutateStore, readStore } from "../src/lib/store";
+import {
+  createId,
+  getStorageStatus,
+  getUploadedPhotoFromRedis,
+  isValidPhotoId,
+  mutateStore,
+  readStore,
+  saveUploadedPhotoToRedis,
+} from "../src/lib/store";
+import { POST as uploadPost } from "../src/app/api/uploads/route";
+import { GET as uploadGet } from "../src/app/api/uploads/[id]/route";
 import { processPendingDecision } from "../src/lib/applyChange";
 import type { PersonDTO, RelationshipDTO } from "../src/lib/types";
 
@@ -677,4 +687,345 @@ test("extended wife family cluster aligns by generation with zero overlaps and c
   );
   assert.ok(extEdge, "Expected extended family PARENT_CHILD edge to wife");
   assert.equal(extEdge.style?.stroke, "#9A4E6C");
+});
+
+test("photo upload schema and ID validation allow /api/uploads/<uuid> and block traversal", () => {
+  const validUuid = "123e4567-e89b-12d3-a456-426614174000";
+  assert.equal(isValidPhotoId(validUuid), true);
+  assert.equal(isValidPhotoId("../secret"), false);
+  assert.equal(isValidPhotoId("not-a-uuid"), false);
+
+  const okApi = createChangeRequestSchema.safeParse({
+    requestType: "ADD_PERSON",
+    submitterName: "Test User",
+    payload: {
+      person: {
+        firstName: "Photo",
+        lastName: "Check",
+        gender: "UNKNOWN",
+        isLiving: true,
+        photoUrl: `/api/uploads/${validUuid}`,
+      },
+    },
+  });
+  assert.equal(okApi.success, true);
+
+  const badTraversal = createChangeRequestSchema.safeParse({
+    requestType: "ADD_PERSON",
+    submitterName: "Test User",
+    payload: {
+      person: {
+        firstName: "Photo",
+        lastName: "Check",
+        gender: "UNKNOWN",
+        isLiving: true,
+        photoUrl: "/api/uploads/../secret",
+      },
+    },
+  });
+  assert.equal(badTraversal.success, false);
+});
+
+test("storage status detects local-file, Vercel ephemeral-tmp, and Redis modes", () => {
+  const prevVercel = process.env.VERCEL;
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const prevKvUrl = process.env.KV_REST_API_URL;
+  const prevKvToken = process.env.KV_REST_API_TOKEN;
+  const prevRedisUrl = process.env.REDIS_URL;
+
+  try {
+    delete process.env.VERCEL;
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    delete process.env.REDIS_URL;
+
+    assert.equal(getStorageStatus().mode, "local-file");
+    assert.equal(getStorageStatus().persistent, true);
+
+    process.env.VERCEL = "1";
+    const ephemeral = getStorageStatus();
+    assert.equal(ephemeral.mode, "ephemeral-tmp");
+    assert.equal(ephemeral.persistent, false);
+    assert.ok(ephemeral.warning?.includes("UPSTASH_REDIS_REST_URL"));
+
+    process.env.REDIS_URL = "redis://example:6379";
+    assert.ok(getStorageStatus().warning?.includes("Found REDIS_URL"));
+
+    process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "mock-token";
+    const redis = getStorageStatus();
+    assert.equal(redis.mode, "redis");
+    assert.equal(redis.persistent, true);
+    assert.equal(redis.warning, null);
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+    if (prevKvUrl === undefined) delete process.env.KV_REST_API_URL;
+    else process.env.KV_REST_API_URL = prevKvUrl;
+    if (prevKvToken === undefined) delete process.env.KV_REST_API_TOKEN;
+    else process.env.KV_REST_API_TOKEN = prevKvToken;
+    if (prevRedisUrl === undefined) delete process.env.REDIS_URL;
+    else process.env.REDIS_URL = prevRedisUrl;
+  }
+});
+
+test("Redis photo upload and retrieval persist photos separately from the tree store", async () => {
+  const prevUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const prevVercel = process.env.VERCEL;
+  const origFetch = globalThis.fetch;
+
+  const kv = new Map<string, string>();
+  process.env.UPSTASH_REDIS_REST_URL = "https://mock.upstash.io";
+  process.env.UPSTASH_REDIS_REST_TOKEN = "mock-token";
+  process.env.VERCEL = "1";
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/get/")) {
+      const key = decodeURIComponent(url.split("/get/")[1]);
+      return new Response(JSON.stringify({ result: kv.get(key) ?? null }), { status: 200 });
+    }
+    if (url.includes("/set/")) {
+      const key = decodeURIComponent(url.split("/set/")[1]);
+      kv.set(key, String(init?.body ?? ""));
+      return new Response(JSON.stringify({ result: "OK" }), { status: 200 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  }) as typeof fetch;
+
+  try {
+    // Valid minimal 1x1 PNG bytes
+    const pngBytes = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+      "hex"
+    );
+
+    const form = new FormData();
+    form.append("file", new File([pngBytes], "portrait.png", { type: "image/png" }));
+    const postRes = await uploadPost(new Request("http://localhost/api/uploads", { method: "POST", body: form }));
+    assert.equal(postRes.status, 201);
+    const { url } = (await postRes.json()) as { url: string };
+    assert.ok(url.startsWith("/api/uploads/"));
+    const photoId = url.replace("/api/uploads/", "");
+    assert.equal(isValidPhotoId(photoId), true);
+
+    // Stored under its own mekala:photo:<id> key, NOT inside the tree store key
+    assert.ok(kv.has(`mekala:photo:${photoId}`));
+    assert.equal(kv.has("mekala:family-tree:v3"), false);
+
+    // GET route serves raw image bytes with immutable cache headers
+    const getRes = await uploadGet(new Request(`http://localhost${url}`), {
+      params: Promise.resolve({ id: photoId }),
+    });
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers.get("Content-Type"), "image/png");
+    assert.ok(getRes.headers.get("Cache-Control")?.includes("immutable"));
+    const returned = Buffer.from(await getRes.arrayBuffer());
+    assert.deepEqual(returned, pngBytes);
+
+    // Direct helper round-trip
+    const direct = await getUploadedPhotoFromRedis(photoId);
+    assert.equal(direct?.contentType, "image/png");
+    assert.deepEqual(direct?.buffer, pngBytes);
+
+    // Corrupted Redis tree JSON throws instead of silently overwriting
+    kv.set("mekala:family-tree:v3", JSON.stringify({ broken: true }));
+    await assert.rejects(() => readStore(), /invalid format/i);
+
+    // Invalid photo ID returns 400
+    const badGet = await uploadGet(new Request("http://localhost/api/uploads/bad"), {
+      params: Promise.resolve({ id: "bad" }),
+    });
+    assert.equal(badGet.status, 400);
+
+    // Redis error inside HTTP 200 JSON payload fails loudly
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "WRONGTYPE" }), { status: 200 })) as typeof fetch;
+    await assert.rejects(
+      () => saveUploadedPhotoToRedis(photoId, "image/png", pngBytes),
+      /Redis SET error/i
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevUrl === undefined) delete process.env.UPSTASH_REDIS_REST_URL;
+    else process.env.UPSTASH_REDIS_REST_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    else process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+  }
+});
+
+test("BATCH_UPDATE DELETE_PERSON removes a member and their links, protects roots, and handles draft nodes", async () => {
+  const validSchema = createChangeRequestSchema.safeParse({
+    requestType: "BATCH_UPDATE",
+    submitterName: "Family Editor",
+    payload: {
+      operations: [{ kind: "DELETE_PERSON", personId: "gen5-blessy" }],
+    },
+  });
+  assert.equal(validSchema.success, true);
+
+  const tmpFile = path.join(os.tmpdir(), `mekala-delete-test-${Date.now()}.json`);
+  const prevPath = process.env.DATA_STORE_PATH;
+  process.env.DATA_STORE_PATH = tmpFile;
+
+  try {
+    const init = await readStore();
+    const initialPeopleCount = init.people.length;
+    assert.ok(init.people.some((p) => p.id === "gen5-blessy"));
+    assert.ok(
+      init.relationships.some(
+        (r) => r.fromPersonId === "gen5-blessy" || r.toPersonId === "gen5-blessy"
+      )
+    );
+
+    const deleteId = createId("req");
+    const rootDeleteId = createId("req");
+    const draftDeleteId = createId("req");
+
+    await mutateStore((store) => {
+      const now = new Date().toISOString();
+      const base = {
+        requestType: "BATCH_UPDATE" as const,
+        status: "PENDING" as const,
+        submitterName: "Family Editor",
+        submitterEmail: null,
+        submitterRelation: null,
+        submitterNote: null,
+        targetPersonId: null,
+        targetRelationshipId: null,
+        affectedBranch: "Lachamaiah + Shivamma",
+        baseSnapshot: null,
+        diffSummary: [{ field: "del", label: "Delete Member", before: "On tree", after: "Removed" }],
+        duplicateWarnings: null,
+        approveTokenHash: null,
+        rejectTokenHash: null,
+        tokenExpiresAt: null,
+        tokenUsedAt: null,
+        emailStatus: "NOT_CONFIGURED" as const,
+        emailError: null,
+        emailSentAt: null,
+        reviewedAt: null,
+        reviewedById: null,
+        reviewedByEmail: null,
+        reviewChannel: null,
+        reviewerNote: null,
+        appliedEntityId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      store.pendingChanges.push(
+        {
+          ...base,
+          id: deleteId,
+          proposedData: {
+            operations: [{ kind: "DELETE_PERSON", personId: "gen5-blessy" }],
+          },
+        },
+        {
+          ...base,
+          id: rootDeleteId,
+          proposedData: {
+            operations: [{ kind: "DELETE_PERSON", personId: "gen1-lachamaiah" }],
+          },
+        },
+        {
+          ...base,
+          id: draftDeleteId,
+          proposedData: {
+            operations: [
+              {
+                kind: "ADD_PERSON",
+                tempId: "draft-temp-1",
+                person: {
+                  firstName: "Temp",
+                  lastName: "Person",
+                  displayName: "Temp Person",
+                  gender: "UNKNOWN",
+                  isLiving: true,
+                },
+                connection: {
+                  relatedPersonId: "gen5-bond",
+                  relationRole: "CHILD",
+                },
+              },
+              {
+                kind: "DELETE_PERSON",
+                personId: "draft-temp-1",
+              },
+            ],
+          },
+        }
+      );
+      return { result: null, save: true };
+    });
+
+    // Root ancestor cannot be deleted
+    const rootRes = await processPendingDecision({
+      pendingChangeId: rootDeleteId,
+      decision: "APPROVE",
+      actorEmail: "mekalafamily000@gmail.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(rootRes.ok, false);
+    assert.equal(rootRes.status, 409);
+
+    // Deleting a non-root member removes them AND their relationships cleanly
+    const delRes = await processPendingDecision({
+      pendingChangeId: deleteId,
+      decision: "APPROVE",
+      actorEmail: "mekalafamily000@gmail.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(delRes.ok, true);
+
+    // Adding then deleting a draft member in the same batch leaves no dangling person or edge
+    const draftRes = await processPendingDecision({
+      pendingChangeId: draftDeleteId,
+      decision: "APPROVE",
+      actorEmail: "mekalafamily000@gmail.com",
+      actorType: "ADMIN_DASHBOARD",
+    });
+    assert.equal(draftRes.ok, true);
+
+    const after = await readStore();
+    assert.equal(after.people.length, initialPeopleCount - 1);
+    assert.equal(
+      after.people.some((p) => p.id === "gen5-blessy"),
+      false
+    );
+    assert.equal(
+      after.people.some((p) => p.displayName === "Temp Person"),
+      false
+    );
+    assert.equal(
+      after.relationships.some(
+        (r) => r.fromPersonId === "gen5-blessy" || r.toPersonId === "gen5-blessy"
+      ),
+      false
+    );
+    assert.equal(
+      after.people.some((p) => p.id === "gen1-lachamaiah"),
+      true
+    );
+    // Ensure no relationship points to a missing person
+    const personIds = new Set(after.people.map((p) => p.id));
+    for (const rel of after.relationships) {
+      assert.ok(personIds.has(rel.fromPersonId), `Dangling fromPersonId: ${rel.fromPersonId}`);
+      assert.ok(personIds.has(rel.toPersonId), `Dangling toPersonId: ${rel.toPersonId}`);
+    }
+  } finally {
+    if (prevPath === undefined) delete process.env.DATA_STORE_PATH;
+    else process.env.DATA_STORE_PATH = prevPath;
+    await rm(tmpFile, { force: true });
+  }
 });

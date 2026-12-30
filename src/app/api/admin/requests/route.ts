@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readStore } from "@/lib/store";
+import { getStorageStatus, readStore } from "@/lib/store";
 import { getAdminSession } from "@/lib/auth";
 import { getGmailConfig } from "@/lib/env";
 import { serializePendingChange } from "@/lib/serializers";
@@ -43,6 +43,7 @@ export async function GET(request: Request) {
       emailConfig: {
         configured: gmail.configured,
       },
+      storageStatus: getStorageStatus(),
     });
   } catch (error) {
     console.error("GET /api/admin/requests error:", error);

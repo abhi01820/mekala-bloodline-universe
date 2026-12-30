@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { Camera, Heart, Link2, UserPlus, Users, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Camera, Heart, Link2, Trash2, UserPlus, Users, X } from "lucide-react";
 import type { PersonDTO, RelationshipDTO } from "@/lib/types";
 import {
   cn,
@@ -24,6 +24,7 @@ interface PersonDrawerProps {
     role: "CHILD" | "WIFE" | "HUSBAND" | "PARENT" | "SIBLING"
   ) => void;
   onManageRelationships: (person: PersonDTO) => void;
+  onDeletePerson: (person: PersonDTO) => void;
 }
 
 export function PersonDrawer({
@@ -36,7 +37,14 @@ export function PersonDrawer({
   onSuggestEdit,
   onQuickAddRelative,
   onManageRelationships,
+  onDeletePerson,
 }: PersonDrawerProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [person?.id, editMode]);
+
   if (!person) return null;
 
   const personMap = new Map(people.map((p) => [p.id, p]));
@@ -295,6 +303,49 @@ export function PersonDrawer({
                 <Link2 className="h-3.5 w-3.5" />
                 Link or Remove Existing Relationship
               </button>
+
+              {!person.isRootAncestor && (
+                <div className="pt-2 border-t border-parchment-200">
+                  {confirmDelete ? (
+                    <div className="rounded-xl border border-crimson-600/35 bg-red-50 p-3 space-y-2.5">
+                      <p className="text-xs text-crimson-700 leading-relaxed">
+                        Remove <strong>{formatPersonFullName(person)}</strong> from the family tree?
+                        {parents.length + children.length + spouses.length + siblings.length > 0 &&
+                          " Their connected relationship lines will also be removed."}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(false)}
+                          className="btn-secondary flex-1 text-xs py-1.5"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDelete(false);
+                            onDeletePerson(person);
+                          }}
+                          className="btn-danger flex-1 text-xs py-1.5"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Confirm Delete
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-crimson-600/35 bg-red-50/70 px-3 py-2 text-xs font-semibold text-crimson-700 hover:bg-red-100 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete Member
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}

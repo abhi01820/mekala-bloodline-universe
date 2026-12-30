@@ -521,6 +521,51 @@ export async function POST(request: Request) {
               before: `${fromName} — ${formatRelationshipLabel(removed.type)} — ${toName}`,
               after: "Removed",
             });
+          } else if (op.kind === "DELETE_PERSON") {
+            const target = workingMap.get(op.personId);
+            if (!target) {
+              return {
+                save: false,
+                result: { error: "One of the family members to delete could not be found.", status: 404 },
+              };
+            }
+            if (target.isRootAncestor) {
+              return {
+                save: false,
+                result: {
+                  error: "Root ancestors (Lachamaiah & Shivamma) cannot be deleted.",
+                  status: 400,
+                },
+              };
+            }
+            if (!op.personId.startsWith("draft-")) {
+              if (!batchBaseSnapshots[op.personId]) {
+                batchBaseSnapshots[op.personId] = { ...target };
+              }
+              branchSet.add(resolveBranchPath(op.personId, livePeople, liveRelationships));
+              if (!targetPersonId) targetPersonId = op.personId;
+            }
+            let linkedCount = 0;
+            for (let i = workingRels.length - 1; i >= 0; i--) {
+              const r = workingRels[i];
+              if (r.fromPersonId === op.personId || r.toPersonId === op.personId) {
+                workingRels.splice(i, 1);
+                linkedCount += 1;
+              }
+            }
+            const pIdx = workingPeople.findIndex((p) => p.id === op.personId);
+            if (pIdx !== -1) workingPeople.splice(pIdx, 1);
+            workingMap.delete(op.personId);
+
+            diffSummary.push({
+              field: `del-${op.personId}`,
+              label: `Delete Member: ${target.displayName}`,
+              before:
+                linkedCount > 0
+                  ? `On tree (${linkedCount} linked relationship${linkedCount === 1 ? "" : "s"})`
+                  : "On tree",
+              after: "Removed from family tree",
+            });
           }
         }
 

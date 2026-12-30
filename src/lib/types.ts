@@ -48,6 +48,10 @@ export type BatchOperation =
   | {
       kind: "REMOVE_RELATIONSHIP";
       relationshipId: string;
+    }
+  | {
+      kind: "DELETE_PERSON";
+      personId: string;
     };
 
 export interface BatchUpdatePayload {

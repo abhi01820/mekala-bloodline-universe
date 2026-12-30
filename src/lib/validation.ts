@@ -9,7 +9,9 @@ export const safePhotoUrlSchema = z
   .refine(
     (val) => {
       if (!val) return true;
-      if (val.startsWith("/uploads/")) return !val.includes("..");
+      if (val.startsWith("/uploads/") || val.startsWith("/api/uploads/")) {
+        return !val.includes("..");
+      }
       try {
         const parsed = new URL(val);
         return parsed.protocol === "https:" || parsed.protocol === "http:";
@@ -17,7 +19,7 @@ export const safePhotoUrlSchema = z
         return false;
       }
     },
-    { message: "Photo URL must be an https://, http://, or uploaded /uploads/ path." }
+    { message: "Photo URL must be an https://, http://, or uploaded photo path." }
   );
 
 const optionalTrimmedString = (max: number) =>
@@ -215,6 +217,10 @@ export const batchOperationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("REMOVE_RELATIONSHIP"),
     relationshipId: z.string().trim().min(1),
+  }),
+  z.object({
+    kind: z.literal("DELETE_PERSON"),
+    personId: z.string().trim().min(1),
   }),
 ]);
 

@@ -27,6 +27,81 @@ import {
   getPersonNameParts,
 } from "@/lib/utils";
 
+const MAX_CLIENT_UPLOAD_BYTES = 550 * 1024; // Keep well under Redis 1 MB REST payload limit
+const MAX_PORTRAIT_DIMENSION = 640;
+
+async function compressImageForUpload(file: File): Promise<File> {
+  // Keep small animated GIFs or already-tiny images untouched
+  if (file.type === "image/gif" && file.size <= MAX_CLIENT_UPLOAD_BYTES) {
+    return file;
+  }
+  if (
+    (file.type === "image/jpeg" || file.type === "image/png" || file.type === "image/webp") &&
+    file.size <= 220 * 1024
+  ) {
+    return file;
+  }
+
+  return new Promise<File>((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(
+          1,
+          MAX_PORTRAIT_DIMENSION / Math.max(img.naturalWidth || 1, img.naturalHeight || 1)
+        );
+        const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+        const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        // Fill white backdrop so transparent PNGs convert cleanly to JPEG
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        const tryEncode = (qualityIndex: number) => {
+          const qualities = [0.84, 0.72, 0.6, 0.48];
+          const quality = qualities[qualityIndex];
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                resolve(file);
+                return;
+              }
+              if (blob.size <= MAX_CLIENT_UPLOAD_BYTES || qualityIndex === qualities.length - 1) {
+                const baseName = file.name.replace(/\.[^.]+$/, "") || "photo";
+                resolve(new File([blob], `${baseName}.jpg`, { type: "image/jpeg" }));
+              } else {
+                tryEncode(qualityIndex + 1);
+              }
+            },
+            "image/jpeg",
+            quality
+          );
+        };
+        tryEncode(0);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error("Could not read this image file. Please try a JPEG, PNG, or WebP photo."));
+    };
+    img.src = objectUrl;
+  });
+}
+
 export type SuggestModalMode = "ADD_PERSON" | "EDIT_PERSON" | "RELATIONSHIPS";
 export type RelationRoleOption = "CHILD" | "WIFE" | "HUSBAND" | "PARENT" | "SIBLING";
 
@@ -160,11 +235,20 @@ export function SuggestChangeModal({
     setUploadingPhoto(true);
     setError(null);
     try {
+      const prepared = await compressImageForUpload(file);
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", prepared);
       const res = await fetch("/api/uploads", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Upload failed");
+      const rawText = await res.text();
+      let data: { url?: string; error?: string } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || `Upload failed (${res.status}).`);
+      }
       setPhotoUrl(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not upload photo.");
@@ -462,23 +546,44 @@ export function SuggestChangeModal({
                       {givenName ? getInitials(givenName, surname) : <Camera className="h-7 w-7 opacity-50" />}
                     </div>
                   )}
-                  <label className="btn-secondary text-xs py-1.5 cursor-pointer">
-                    {uploadingPhoto ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="h-3.5 w-3.5" />
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <label className="btn-secondary text-xs py-1.5 cursor-pointer">
+                      {uploadingPhoto ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      {uploadingPhoto
+                        ? "Uploading..."
+                        : photoUrl
+                          ? "Change Photo"
+                          : "Upload Photo"}
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="hidden"
+                        disabled={uploadingPhoto}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) handlePhotoUpload(file);
+                        }}
+                      />
+                    </label>
+                    {photoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setPhotoUrl("")}
+                        className="btn-secondary text-xs py-1.5 text-crimson-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
                     )}
-                    {photoUrl ? "Change Photo" : "Upload Photo"}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handlePhotoUpload(file);
-                      }}
-                    />
-                  </label>
+                  </div>
+                  <p className="text-[11px] text-heritage-900/50 text-center">
+                    Large photos are resized automatically before upload.
+                  </p>
                   <input
                     type="text"
                     className="heritage-input text-xs"

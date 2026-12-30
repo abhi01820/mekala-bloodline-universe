@@ -177,6 +177,12 @@ function applyDraftPreview(
       });
     } else if (op.kind === "REMOVE_RELATIONSHIP") {
       relationships = relationships.filter((r) => r.id !== op.relationshipId);
+    } else if (op.kind === "DELETE_PERSON") {
+      const idx = people.findIndex((p) => p.id === op.personId);
+      if (idx !== -1) people.splice(idx, 1);
+      relationships = relationships.filter(
+        (r) => r.fromPersonId !== op.personId && r.toPersonId !== op.personId
+      );
     }
   }
 
@@ -331,6 +337,17 @@ function FamilyTreeInner() {
       ...prev,
       { id: `d-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label, op },
     ]);
+  };
+
+  const handleDeletePerson = (person: PersonDTO) => {
+    if (person.isRootAncestor) return;
+    handleStageOperation(
+      { kind: "DELETE_PERSON", personId: person.id },
+      `Delete ${formatPersonFullName(person)}`
+    );
+    if (selectedPersonId === person.id) {
+      setSelectedPersonId(null);
+    }
   };
 
   const handleRemoveDraft = (id: string) => {
@@ -750,6 +767,7 @@ function FamilyTreeInner() {
           onSuggestEdit={(p) => openModal("EDIT_PERSON", p)}
           onQuickAddRelative={(p, role) => openModal("ADD_PERSON", p, role)}
           onManageRelationships={(p) => openModal("RELATIONSHIPS", p)}
+          onDeletePerson={handleDeletePerson}
         />
 
         <SuggestChangeModal

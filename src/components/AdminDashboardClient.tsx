@@ -64,6 +64,11 @@ export function AdminDashboardClient({
   const [emailConfig, setEmailConfig] = useState<{ configured: boolean }>({
     configured: false,
   });
+  const [storageStatus, setStorageStatus] = useState<{
+    mode: "redis" | "local-file" | "ephemeral-tmp";
+    persistent: boolean;
+    warning: string | null;
+  } | null>(null);
   const [notesById, setNotesById] = useState<Record<string, string>>({});
 
   const loadData = useCallback(async (targetTab: ActiveTab) => {
@@ -83,6 +88,9 @@ export function AdminDashboardClient({
       setRequests(reqData.requests);
       setCounts(reqData.counts);
       setEmailConfig(reqData.emailConfig);
+      if (reqData.storageStatus) {
+        setStorageStatus(reqData.storageStatus);
+      }
 
       if (targetTab === "AUDIT") {
         const auditRes = await fetch("/api/admin/audit", { cache: "no-store" });
@@ -204,6 +212,17 @@ export function AdminDashboardClient({
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {/* Persistent Storage Warning Banner */}
+        {storageStatus && !storageStatus.persistent && storageStatus.warning && (
+          <div className="rounded-xl border border-crimson-600/40 bg-red-50 px-4 py-3 flex items-start gap-2.5 text-xs sm:text-sm text-crimson-700">
+            <AlertTriangle className="h-5 w-5 text-crimson-600 shrink-0 mt-0.5" />
+            <div>
+              <strong>Temporary Storage Active — Changes Will Disappear:</strong>{" "}
+              {storageStatus.warning}
+            </div>
+          </div>
+        )}
+
         {/* Email Integration Status Banner */}
         <div
           className={cn(

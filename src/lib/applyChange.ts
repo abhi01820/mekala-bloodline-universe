@@ -376,6 +376,7 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
         const newPeopleRecords: PersonRecord[] = [];
         const newRelRecords: RelationshipRecord[] = [];
         const removedRelIds = new Set<string>();
+        const deletedPersonIds = new Set<string>();
         const editedPeople = new Map<string, Partial<PersonRecord>>();
 
         const pushRel = (
@@ -516,17 +517,69 @@ export async function processPendingDecision(input: DecisionInput): Promise<Deci
             }
             allRels.splice(rIdx, 1);
             removedRelIds.add(op.relationshipId);
+          } else if (op.kind === "DELETE_PERSON") {
+            const realId = resolveId(op.personId);
+            const target =
+              newPeopleRecords.find((x) => x.id === realId) ??
+              store.people.find((x) => x.id === realId);
+            if (!target) {
+              return {
+                save: false,
+                result: {
+                  ok: false,
+                  status: 409,
+                  error: "A family member to delete no longer exists.",
+                },
+              };
+            }
+            if (target.isRootAncestor) {
+              return {
+                save: false,
+                result: {
+                  ok: false,
+                  status: 409,
+                  error: "Root ancestors (Lachamaiah & Shivamma) cannot be deleted.",
+                },
+              };
+            }
+            deletedPersonIds.add(realId);
+            const pIdx = allPeople.findIndex((x) => x.id === realId);
+            if (pIdx !== -1) allPeople.splice(pIdx, 1);
+            for (let i = allRels.length - 1; i >= 0; i--) {
+              const r = allRels[i];
+              if (r.fromPersonId === realId || r.toPersonId === realId) {
+                removedRelIds.add(r.id);
+                allRels.splice(i, 1);
+              }
+            }
+            appliedEntityId = realId;
           }
         }
 
         // Commit all staged changes atomically
-        store.people.push(...newPeopleRecords);
+        store.people.push(...newPeopleRecords.filter((p) => !deletedPersonIds.has(p.id)));
         for (const [id, patch] of editedPeople.entries()) {
+          if (deletedPersonIds.has(id)) continue;
           const rec = store.people.find((p) => p.id === id);
           if (rec) Object.assign(rec, patch, { updatedAt: now });
         }
-        store.relationships = store.relationships.filter((r) => !removedRelIds.has(r.id));
-        store.relationships.push(...newRelRecords);
+        if (deletedPersonIds.size > 0) {
+          store.people = store.people.filter((p) => !deletedPersonIds.has(p.id));
+        }
+        store.relationships = store.relationships.filter(
+          (r) =>
+            !removedRelIds.has(r.id) &&
+            !deletedPersonIds.has(r.fromPersonId) &&
+            !deletedPersonIds.has(r.toPersonId)
+        );
+        store.relationships.push(
+          ...newRelRecords.filter(
+            (r) =>
+              !removedRelIds.has(r.id) &&
+              !deletedPersonIds.has(r.fromPersonId) &&
+              !deletedPersonIds.has(r.toPersonId)
+          )
+        );
 
         afterSnapshot = { operationCount: proposed.operations.length };
         summary = `Approved ${proposed.operations.length} family tree update${proposed.operations.length === 1 ? "" : "s"} submitted by ${request.submitterName}.`;
