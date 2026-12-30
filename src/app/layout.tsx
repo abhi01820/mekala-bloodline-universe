@@ -23,7 +23,7 @@ const playfair = Playfair_Display({
 export const metadata: Metadata = {
   title: "Our Family Tree",
   description:
-    "Complete Mekala Family Tree  --Abhi",
+    "Mekala Family Tree",
 };
 
 export default function RootLayout({
