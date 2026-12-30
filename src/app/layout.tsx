@@ -21,9 +21,9 @@ const playfair = Playfair_Display({
 });
 
 export const metadata: Metadata = {
-  title: "Our Family Tree — Lachamaiah & Shivamma Heritage",
+  title: "Our Family Tree",
   description:
-    "Collaborative family tree starting from Generation 1 ancestors Lachamaiah + Shivamma. All suggested edits are securely reviewed and approved by the administrator.",
+    "Complete Mekala Family Tree  --Abhi",
 };
 
 export default function RootLayout({
