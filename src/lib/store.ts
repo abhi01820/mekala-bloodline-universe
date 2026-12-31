@@ -867,8 +867,132 @@ export function buildMekalaFamilySeed(): {
 
 const BALAPPA_DIWAKAR_MIGRATION_ID = "balappa-diwakar-family-v1";
 const BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID = "balappa-ratnamma-swaroopa-v1";
+const DIWAKAR_FAMILY_DETAILS_MIGRATION_ID = "diwakar-family-details-v1";
 const SRUJAN_PRUTHVI_ORDER_MIGRATION_ID = "order-srujan-before-pruthvi-v2";
 const MOON_GARDEN_ORDER_MIGRATION_ID = "order-moon-before-garden-v1";
+
+function buildDiwakarGrandchildrenAddition(): {
+  people: PersonRecord[];
+  relationships: RelationshipRecord[];
+} {
+  const people: PersonRecord[] = [
+    makeSeedPerson({
+      id: "gen5-balappa-abigail-kenisha",
+      firstName: "Abigail Kenisha",
+      lastName: "",
+      displayName: "Abigail Kenisha",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 1,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen5-balappa-ivan-johanna",
+      firstName: "Ivan Johanna",
+      lastName: "",
+      displayName: "Ivan Johanna",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 2,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen5-balappa-kaavika",
+      firstName: "Kaavika",
+      lastName: "",
+      displayName: "Kaavika",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 1,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen5-balappa-sowmitha",
+      firstName: "Sowmitha",
+      lastName: "",
+      displayName: "Sowmitha",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 2,
+      branchLabel: "Balappa Branch",
+    }),
+    makeSeedPerson({
+      id: "gen5-balappa-divyanshi",
+      firstName: "Divyanshi",
+      lastName: "",
+      displayName: "Divyanshi",
+      gender: "FEMALE",
+      isLiving: true,
+      rootOrder: 1,
+      branchLabel: "Balappa Branch",
+    }),
+  ];
+
+  const relationships: RelationshipRecord[] = [
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-kiriti-gen5-balappa-abigail-kenisha",
+      "PARENT_CHILD",
+      "gen4-balappa-kiriti",
+      "gen5-balappa-abigail-kenisha"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-kiriti-husband-gen5-balappa-abigail-kenisha",
+      "PARENT_CHILD",
+      "gen4-balappa-kiriti-husband",
+      "gen5-balappa-abigail-kenisha"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-kiriti-gen5-balappa-ivan-johanna",
+      "PARENT_CHILD",
+      "gen4-balappa-kiriti",
+      "gen5-balappa-ivan-johanna"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-kiriti-husband-gen5-balappa-ivan-johanna",
+      "PARENT_CHILD",
+      "gen4-balappa-kiriti-husband",
+      "gen5-balappa-ivan-johanna"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-keerthi-gen5-balappa-kaavika",
+      "PARENT_CHILD",
+      "gen4-balappa-keerthi",
+      "gen5-balappa-kaavika"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-keerthi-husband-gen5-balappa-kaavika",
+      "PARENT_CHILD",
+      "gen4-balappa-keerthi-husband",
+      "gen5-balappa-kaavika"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-keerthi-gen5-balappa-sowmitha",
+      "PARENT_CHILD",
+      "gen4-balappa-keerthi",
+      "gen5-balappa-sowmitha"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-keerthi-husband-gen5-balappa-sowmitha",
+      "PARENT_CHILD",
+      "gen4-balappa-keerthi-husband",
+      "gen5-balappa-sowmitha"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-pinky-gen5-balappa-divyanshi",
+      "PARENT_CHILD",
+      "gen4-balappa-pinky",
+      "gen5-balappa-divyanshi"
+    ),
+    makeSeedRelationship(
+      "rel-pc-gen4-balappa-pinky-husband-gen5-balappa-divyanshi",
+      "PARENT_CHILD",
+      "gen4-balappa-pinky-husband",
+      "gen5-balappa-divyanshi"
+    ),
+  ];
+
+  return { people, relationships };
+}
 
 function buildBalappaFamilyAddition(): {
   people: PersonRecord[];
@@ -917,9 +1041,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-kiriti",
-      firstName: "Kiriti",
+      firstName: "Ratna Kireeti",
       lastName: "",
-      displayName: "Kiriti",
+      displayName: "Ratna Kireeti",
       gender: "FEMALE",
       isLiving: true,
       rootOrder: 1,
@@ -927,9 +1051,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-kiriti-husband",
-      firstName: "Husband",
+      firstName: "Kiran Kumar",
       lastName: "",
-      displayName: "Husband",
+      displayName: "Kiran Kumar",
       gender: "MALE",
       isLiving: true,
       rootOrder: 2,
@@ -937,9 +1061,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-keerthi",
-      firstName: "Keerthi",
+      firstName: "Swarna Sri Keerthi",
       lastName: "",
-      displayName: "Keerthi",
+      displayName: "Swarna Sri Keerthi",
       gender: "FEMALE",
       isLiving: true,
       rootOrder: 3,
@@ -947,9 +1071,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-keerthi-husband",
-      firstName: "Husband",
+      firstName: "Laxman Muthu",
       lastName: "",
-      displayName: "Husband",
+      displayName: "Laxman Muthu",
       gender: "MALE",
       isLiving: true,
       rootOrder: 4,
@@ -957,9 +1081,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-pinky",
-      firstName: "Pinky",
+      firstName: "Divya Kiranmai (Pinky)",
       lastName: "",
-      displayName: "Pinky",
+      displayName: "Divya Kiranmai (Pinky)",
       gender: "FEMALE",
       isLiving: true,
       rootOrder: 5,
@@ -967,9 +1091,9 @@ function buildBalappaFamilyAddition(): {
     }),
     makeSeedPerson({
       id: "gen4-balappa-pinky-husband",
-      firstName: "Husband",
+      firstName: "Tejash",
       lastName: "",
-      displayName: "Husband",
+      displayName: "Tejash",
       gender: "MALE",
       isLiving: true,
       rootOrder: 6,
@@ -1070,6 +1194,10 @@ function buildBalappaFamilyAddition(): {
     ),
   ];
 
+  const grandkids = buildDiwakarGrandchildrenAddition();
+  people.push(...grandkids.people);
+  relationships.push(...grandkids.relationships);
+
   return { people, relationships };
 }
 
@@ -1088,6 +1216,7 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
     appliedMigrations: [
       BALAPPA_DIWAKAR_MIGRATION_ID,
       BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID,
+      DIWAKAR_FAMILY_DETAILS_MIGRATION_ID,
       SRUJAN_PRUTHVI_ORDER_MIGRATION_ID,
       MOON_GARDEN_ORDER_MIGRATION_ID,
     ],
@@ -1331,6 +1460,54 @@ function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
     }
 
     migrations.push(BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID);
+    changed = true;
+  }
+
+  // One-time non-destructive update: rename Diwakar & Swaroopa's 3 daughters + husbands and add their 5 daughters.
+  if (
+    !migrations.includes(DIWAKAR_FAMILY_DETAILS_MIGRATION_ID) &&
+    store.people.some((p) => p.id === "gen4-balappa-kiriti")
+  ) {
+    const renameById: Array<{ id: string; name: string }> = [
+      { id: "gen4-balappa-kiriti", name: "Ratna Kireeti" },
+      { id: "gen4-balappa-kiriti-husband", name: "Kiran Kumar" },
+      { id: "gen4-balappa-keerthi", name: "Swarna Sri Keerthi" },
+      { id: "gen4-balappa-keerthi-husband", name: "Laxman Muthu" },
+      { id: "gen4-balappa-pinky", name: "Divya Kiranmai (Pinky)" },
+      { id: "gen4-balappa-pinky-husband", name: "Tejash" },
+    ];
+    const ts = nowIso();
+    for (const item of renameById) {
+      const rec = store.people.find((p) => p.id === item.id);
+      if (rec) {
+        rec.firstName = item.name;
+        rec.displayName = item.name;
+        rec.normalizedKey = makeNormalizedKey(item.name);
+        rec.updatedAt = ts;
+      }
+    }
+
+    const grandkids = buildDiwakarGrandchildrenAddition();
+    const existingPeopleIds = new Set(store.people.map((p) => p.id));
+    for (const child of grandkids.people) {
+      if (!existingPeopleIds.has(child.id)) {
+        store.people.push(child);
+        existingPeopleIds.add(child.id);
+      }
+    }
+    const existingRelIds = new Set(store.relationships.map((r) => r.id));
+    for (const rel of grandkids.relationships) {
+      if (
+        !existingRelIds.has(rel.id) &&
+        existingPeopleIds.has(rel.fromPersonId) &&
+        existingPeopleIds.has(rel.toPersonId)
+      ) {
+        store.relationships.push(rel);
+        existingRelIds.add(rel.id);
+      }
+    }
+
+    migrations.push(DIWAKAR_FAMILY_DETAILS_MIGRATION_ID);
     changed = true;
   }
 

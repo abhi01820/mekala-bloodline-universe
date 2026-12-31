@@ -302,7 +302,7 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     const init = await readStore();
     assert.ok(init.people.some((p) => p.id === "gen1-lachamaiah" && p.isRootAncestor));
     assert.ok(init.people.some((p) => p.id === "gen1-shivamma" && p.isRootAncestor));
-    assert.equal(init.people.length, 68);
+    assert.equal(init.people.length, 73);
     const treeCheck = buildTreeResponse(init.people, init.relationships);
     assert.equal(treeCheck.stats.maxGeneration, 5);
     assert.equal(treeCheck.rootFocus.x, 0);
@@ -343,7 +343,24 @@ test("JSON store keeps pending changes isolated, merges concurrent edits, and bl
     assert.equal(init.people.find((p) => p.id === "gen3-balappa-sulochana")?.displayName, "Swaroopa");
     assert.equal(init.people.find((p) => p.id === "gen3-balappa-sulochana")?.lastName, "Mekala");
     assert.equal(init.people.find((p) => p.id === "gen3-sulochana")?.displayName, "Sulochana");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-kiriti")?.displayName, "Ratna Kireeti");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-kiriti-husband")?.displayName, "Kiran Kumar");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-keerthi")?.displayName, "Swarna Sri Keerthi");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-keerthi-husband")?.displayName, "Laxman Muthu");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-pinky")?.displayName, "Divya Kiranmai (Pinky)");
+    assert.equal(init.people.find((p) => p.id === "gen4-balappa-pinky-husband")?.displayName, "Tejash");
     assert.equal(init.people.find((p) => p.id === "gen4-balappa-kiriti")?.lastName, "");
+
+    const abigailNode = treeCheck.nodes.find((n) => n.id === "gen5-balappa-abigail-kenisha")!;
+    const ivanNode = treeCheck.nodes.find((n) => n.id === "gen5-balappa-ivan-johanna")!;
+    const kaavikaNode = treeCheck.nodes.find((n) => n.id === "gen5-balappa-kaavika")!;
+    const sowmithaNode = treeCheck.nodes.find((n) => n.id === "gen5-balappa-sowmitha")!;
+    const divyanshiNode = treeCheck.nodes.find((n) => n.id === "gen5-balappa-divyanshi")!;
+    assert.ok(abigailNode && ivanNode && kaavikaNode && sowmithaNode && divyanshiNode);
+    assert.ok(abigailNode.position.x < ivanNode.position.x, "Abigail Kenisha should appear before Ivan Johanna");
+    assert.ok(kaavikaNode.position.x < sowmithaNode.position.x, "Kaavika should appear before Sowmitha");
+    assert.equal((abigailNode.data as { generation: number }).generation, 5);
+    assert.equal((divyanshiNode.data as { generation: number }).generation, 5);
 
     const allPersonNodes = treeCheck.nodes.filter((n) => n.type === "personNode");
     for (let i = 0; i < allPersonNodes.length; i++) {
@@ -1190,6 +1207,36 @@ test("Redis photo upload and retrieval persist photos separately from the tree s
     );
     assert.ok(migratedStore.appliedMigrations?.includes("balappa-diwakar-family-v1"));
     assert.ok(migratedStore.appliedMigrations?.includes("balappa-ratnamma-swaroopa-v1"));
+    assert.ok(migratedStore.appliedMigrations?.includes("diwakar-family-details-v1"));
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-kiriti")?.displayName,
+      "Ratna Kireeti"
+    );
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-kiriti-husband")?.displayName,
+      "Kiran Kumar"
+    );
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-keerthi")?.displayName,
+      "Swarna Sri Keerthi"
+    );
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-keerthi-husband")?.displayName,
+      "Laxman Muthu"
+    );
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-pinky")?.displayName,
+      "Divya Kiranmai (Pinky)"
+    );
+    assert.equal(
+      migratedStore.people.find((p) => p.id === "gen4-balappa-pinky-husband")?.displayName,
+      "Tejash"
+    );
+    assert.ok(migratedStore.people.some((p) => p.id === "gen5-balappa-abigail-kenisha"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen5-balappa-ivan-johanna"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen5-balappa-kaavika"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen5-balappa-sowmitha"));
+    assert.ok(migratedStore.people.some((p) => p.id === "gen5-balappa-divyanshi"));
 
     // Deleting a newly migrated member stays deleted on subsequent reads (never resurrected)
     migratedStore.people = migratedStore.people.filter((p) => p.id !== "gen4-balappa-pinky-husband");
