@@ -787,10 +787,10 @@ export function buildMekalaFamilySeed(): {
 
   // Assign "Mekala" surname to:
   //   1. Root ancestors (Lachamaiah & Shivamma)
-  //   2. Patrilineal Mekala sons and unmarried daughters/descendants
+  //   2. All children born to a Mekala father (sons and daughters, including married daughters)
   //   3. Wives who married Mekala sons
-  // Married Mekala daughters, their husbands, and all their children/descendants
-  // stay without a surname so they can add their own family surname later.
+  // Husbands of Mekala daughters and those daughters' children/descendants do NOT get "Mekala";
+  // they keep their husband's surname (or blank "" until updated via Edit Name / Photo).
   const personById = new Map(people.map((p) => [p.id, p]));
   const childrenByParent = new Map<string, string[]>();
   const spousesById = new Map<string, string[]>();
@@ -826,10 +826,8 @@ export function buildMekalaFamilySeed(): {
       seen.add(cid);
       const child = personById.get(cid);
       if (!child) continue;
-      const isMarriedDaughter =
-        child.gender === "FEMALE" && (spousesById.get(cid)?.length ?? 0) > 0;
-      if (!isMarriedDaughter) {
-        mekalaIds.add(cid);
+      mekalaIds.add(cid);
+      if (child.gender !== "FEMALE") {
         queue.push(cid);
       }
     }
@@ -849,9 +847,8 @@ export function buildMekalaFamilySeed(): {
     p.lastName = mekalaIds.has(p.id) ? "Mekala" : "";
   }
 
-  // Known married-daughter family surnames
+  // Known husband/children family surnames (Sathyamma herself stays "Mekala")
   const gudiseIds = new Set([
-    "gen4-sathyamma",
     "gen4-narsimlu",
     "gen5-srujan-raj",
     "gen5-pruthvi-raj",
@@ -868,6 +865,7 @@ export function buildMekalaFamilySeed(): {
 const BALAPPA_DIWAKAR_MIGRATION_ID = "balappa-diwakar-family-v1";
 const BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID = "balappa-ratnamma-swaroopa-v1";
 const DIWAKAR_FAMILY_DETAILS_MIGRATION_ID = "diwakar-family-details-v1";
+const MEKALA_DAUGHTERS_SURNAME_MIGRATION_ID = "mekala-daughters-surname-v1";
 const SRUJAN_PRUTHVI_ORDER_MIGRATION_ID = "order-srujan-before-pruthvi-v2";
 const MOON_GARDEN_ORDER_MIGRATION_ID = "order-moon-before-garden-v1";
 
@@ -1217,6 +1215,7 @@ export async function createInitialStore(): Promise<FamilyTreeStore> {
       BALAPPA_DIWAKAR_MIGRATION_ID,
       BALAPPA_RATNAMMA_SWAROOPA_MIGRATION_ID,
       DIWAKAR_FAMILY_DETAILS_MIGRATION_ID,
+      MEKALA_DAUGHTERS_SURNAME_MIGRATION_ID,
       SRUJAN_PRUTHVI_ORDER_MIGRATION_ID,
       MOON_GARDEN_ORDER_MIGRATION_ID,
     ],
@@ -1508,6 +1507,66 @@ function applyNonDestructiveMigrations(store: FamilyTreeStore): boolean {
     }
 
     migrations.push(DIWAKAR_FAMILY_DETAILS_MIGRATION_ID);
+    changed = true;
+  }
+
+  // One-time non-destructive surname update:
+  // Mekala daughters keep the "Mekala" surname; their husbands and children keep the husband's surname (or blank "").
+  if (!migrations.includes(MEKALA_DAUGHTERS_SURNAME_MIGRATION_ID)) {
+    const personById = new Map(store.people.map((p) => [p.id, p]));
+    const childrenByParent = new Map<string, string[]>();
+    for (const r of store.relationships) {
+      if (r.type === "PARENT_CHILD") {
+        const list = childrenByParent.get(r.fromPersonId) ?? [];
+        list.push(r.toPersonId);
+        childrenByParent.set(r.fromPersonId, list);
+      }
+    }
+
+    const seen = new Set<string>();
+    const queue = store.people.filter((p) => p.isRootAncestor).map((p) => p.id);
+    for (const id of queue) seen.add(id);
+
+    const ts = nowIso();
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      const rec = personById.get(id);
+      if (!rec) continue;
+      const canPassSurname = rec.isRootAncestor || rec.gender !== "FEMALE";
+      if (!canPassSurname) continue;
+      for (const cid of childrenByParent.get(id) ?? []) {
+        if (seen.has(cid)) continue;
+        seen.add(cid);
+        const child = personById.get(cid);
+        if (!child) continue;
+        if (child.gender === "FEMALE") {
+          if (child.lastName !== "Mekala") {
+            child.lastName = "Mekala";
+            child.updatedAt = ts;
+          }
+        } else {
+          queue.push(cid);
+        }
+      }
+    }
+
+    // Ensure known married Mekala daughters carry "Mekala" even if parent link was altered
+    for (const daughterId of [
+      "gen3-suvarna",
+      "gen3-sulochana",
+      "gen4-sathyamma",
+      "gen4-balappa-kiriti",
+      "gen4-balappa-keerthi",
+      "gen4-balappa-pinky",
+    ]) {
+      const daughter = personById.get(daughterId);
+      if (daughter && daughter.lastName !== "Mekala") {
+        daughter.lastName = "Mekala";
+        daughter.updatedAt = ts;
+      }
+    }
+
+    migrations.push(MEKALA_DAUGHTERS_SURNAME_MIGRATION_ID);
     changed = true;
   }
 
